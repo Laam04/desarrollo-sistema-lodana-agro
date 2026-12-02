@@ -1,11 +1,12 @@
 'use client'
 
 import { Combobox } from '@base-ui/react/combobox'
+import { useSearchParams } from 'next/navigation'
 import { useDeferredValue, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeftRight, Banknote, ChevronDown, Download, Pencil, Plus, Search, ShoppingBasket, Trash2, X } from 'lucide-react'
 import useSWR from 'swr'
 import { ApiError, createRequestId, formatDate, invalidateProduction, productionFetch } from '@/lib/production-client'
-import { cents, decimalInput, farmSupplier, formatMarkup, isValidIsoDay, marketDay, marketWeek, markupPercent, receiptCode, salesValue, sheetColumns, suggestRetailSalePrice, units, usd, type PageResult, type SaleRow, type SalesDay, type StockRow } from '@/lib/market-data'
+import { cents, decimalInput, farmSupplier, formatMarkup, isValidIsoDay, marketDay, marketInventoryApi, marketWeek, markupPercent, receiptCode, salesValue, sheetColumns, suggestRetailSalePrice, units, usd, type PageResult, type SaleRow, type SalesDay, type StockRow } from '@/lib/market-data'
 import { MarketDialog, MarketError, MarketPagination, marketUi } from '@/components/market-ui'
 import { navigateWithTransition } from '@/components/route-transition-overlay'
 
@@ -16,6 +17,7 @@ function stockLabel(item: SaleRow['product']) {
 }
 
 export function MarketSales() {
+  const initialLotId = useSearchParams().get('lote')
   const [date, setDate] = useState(marketDay)
   const [period, setPeriod] = useState<'day' | 'week'>('week')
   const [page, setPage] = useState(1)
@@ -74,7 +76,7 @@ export function MarketSales() {
     setEditing(null)
     setNotice(message)
     setPage(1)
-    void invalidateProduction(salesApi, '/api/production-summary')
+    void invalidateProduction(salesApi, marketInventoryApi, '/api/production-summary')
   }
 
   async function cancelSale() {
@@ -134,7 +136,7 @@ export function MarketSales() {
 
       {notice && <p role="status" className="rounded-xl bg-emerald-100 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">{notice}</p>}
       <div ref={editorRef} className="scroll-mt-24">
-        <SaleEditor key={date + ':' + (editing?.id ?? 'new')} date={editing?.date.slice(0, 10) ?? date} editing={editing} onSaved={saved} stopEditing={() => setEditing(null)} />
+        <SaleEditor key={date + ':' + (editing?.id ?? initialLotId ?? 'new')} date={editing?.date.slice(0, 10) ?? date} editing={editing} initialLotId={initialLotId} onSaved={saved} stopEditing={() => setEditing(null)} />
       </div>
 
       <section className={`${marketUi.panel} overflow-hidden`} aria-labelledby="market-day-heading">
@@ -197,13 +199,13 @@ export function MarketSales() {
   )
 }
 
-function SaleEditor({ date, editing, onSaved, stopEditing }: {
-  date: string; editing: SaleRow | null; onSaved: (message: string) => void; stopEditing: () => void
+function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
+  date: string; editing: SaleRow | null; initialLotId: string | null; onSaved: (message: string) => void; stopEditing: () => void
 }) {
   const [query, setQuery] = useState('')
   const search = useDeferredValue(query)
   const [page, setPage] = useState(1)
-  const [product, setProduct] = useState<SaleRow['product'] | null>(editing?.product ?? null)
+  const [selectedProduct, setProduct] = useState<SaleRow['product'] | null | undefined>(editing?.product ?? (initialLotId ? undefined : null))
   const [quantity, setQuantity] = useState(editing?.quantity ?? '')
   const [price, setPrice] = useState(editing?.unitPrice ?? '')
   const [busy, setBusy] = useState(false)
@@ -224,8 +226,9 @@ function SaleEditor({ date, editing, onSaved, stopEditing }: {
   const { data, error: stockError, mutate: reloadStock } = useSWR<PageResult<StockRow>>(
     salesApi + '?' + new URLSearchParams({ ...stockParams, q: search, page: String(page) }), productionFetch,
   )
+  const itemId = selectedProduct === undefined ? initialLotId : selectedProduct?.id
   const { data: selection, error: selectionError, mutate: reloadSelection } = useSWR<PageResult<StockRow>>(
-    product ? salesApi + '?' + new URLSearchParams({ ...stockParams, itemId: product.id, page: '1' }) : null,
+    itemId ? salesApi + '?' + new URLSearchParams({ ...stockParams, itemId, page: '1' }) : null,
     productionFetch,
   )
   const { data: unitOptions = [] } = useSWR<{ id: string; name: string }[]>(
@@ -235,6 +238,7 @@ function SaleEditor({ date, editing, onSaved, stopEditing }: {
 
   const products = query === search ? data?.rows ?? [] : []
   const liveSelection = selection?.rows[0] ?? null
+  const product = selectedProduct === undefined ? liveSelection : selectedProduct
   const available = liveSelection?.available
   const retailSuggestion = suggestRetailSalePrice(
     product?.productionUnitPrice ?? null,
@@ -310,6 +314,7 @@ function SaleEditor({ date, editing, onSaved, stopEditing }: {
       return
     }
     if (replay.current?.draft !== snapshot) replay.current = { draft: snapshot, id: createRequestId() }
+    setProduct(product)
     setBusy(true)
     try {
       await productionFetch(salesApi, {
@@ -409,6 +414,9 @@ function SaleEditor({ date, editing, onSaved, stopEditing }: {
         </Combobox.Root>
         {stockError && <MarketError message={stockError.message} retry={() => void reloadStock()} />}
         {selectionError && <MarketError message={selectionError.message} retry={() => void reloadSelection()} />}
+        {itemId && selectedProduct === undefined && selection?.rows.length === 0 && (
+          <p className="text-sm text-muted-foreground">El lote del inventario no tiene saldo disponible para esta fecha.</p>
+        )}
         {product && (
           <div className="grid gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -422,6 +430,7 @@ function SaleEditor({ date, editing, onSaved, stopEditing }: {
                 <button
                   type="button"
                   onClick={() => {
+                    setProduct(product)
                     setConvertError('')
                     setConvertUnitId('')
                     setConvertUnitName('')

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
 import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { activeMarketLot, marketLotBalance } from '@/lib/market-stock'
 import { cleanName, normalizeCatalogName, parsePositiveDecimal } from '@/lib/production-validation'
 import { retireIfExpired } from '@/lib/trash'
 
@@ -28,12 +29,7 @@ export async function POST(request: Request) {
 
     const result = await runSerializable(async (tx) => {
       const source = await tx.receptionItem.findFirst({
-        where: {
-          id: receptionItemId,
-          deletedAt: null,
-          reception: { deletedAt: null, shipment: { deletedAt: null, status: { not: 'CANCELLED' } } },
-          shipmentItem: { deletedAt: null },
-        },
+        where: { ...activeMarketLot, id: receptionItemId },
         include: {
           reception: { select: { id: true, receiptNumber: true } },
           shipmentItem: { include: { crop: true, variety: true, productionArea: true, unit: true } },
@@ -79,23 +75,12 @@ export async function POST(request: Request) {
         throw new ProductionError(`El producto ya está en «${currentUnitName}». Elige una unidad distinta.`)
       }
 
-      const [soldAgg, convertedAgg] = await Promise.all([
-        tx.marketSale.aggregate({
-          where: { receptionItemId: source.id, cancelledAt: null },
-          _sum: { quantity: true },
-        }),
-        tx.receptionItem.aggregate({
-          where: { parentItemId: source.id, deletedAt: null },
-          _sum: { convertedFromQty: true },
-        }),
-      ])
-
-      const effectiveTotal = source.saleQuantity ?? source.receivedQuantity
-      const sold = soldAgg._sum.quantity ?? new Prisma.Decimal(0)
-      const convertedOut = convertedAgg._sum.convertedFromQty ?? new Prisma.Decimal(0)
-      const available = effectiveTotal.minus(sold).minus(convertedOut)
+      const available = await marketLotBalance(tx, source.id)
       if (available.lte(0)) {
         throw new ProductionError('Este producto ya no tiene saldo disponible para cambiar de presentación.', 409)
+      }
+      if (available.gte('10000000000')) {
+        throw new ProductionError('El saldo supera la cantidad máxima que se puede convertir en un solo cambio.', 409)
       }
 
       const sourceUnitCost = source.saleUnitCost ?? source.shipmentItem.estimatedUnitPrice

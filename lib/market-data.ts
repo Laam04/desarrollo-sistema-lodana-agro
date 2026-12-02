@@ -1,4 +1,5 @@
 export const farmSupplier = 'Finca Lodana'
+export const marketInventoryApi = '/api/market-inventory'
 
 export const sheetColumns = [
   'Fecha', 'N° Recibo / Lote', 'Productor / Proveedor', 'Producto',
@@ -112,6 +113,35 @@ export type StockRow = {
   productionUnitPrice: string | null
   customerUnitPrice: string | null
   available: string
+}
+
+export type MarketStockGroup = {
+  cropId: string
+  crop: string
+  varietyId: string | null
+  variety: string | null
+  unitId: string
+  unit: string
+  available: string
+}
+
+export type MarketInventoryLot = {
+  id: string
+  receiptNumber: number
+  receivedAt: string
+  shipmentCode: string
+  area: string | null
+  available: string
+  adjustmentCount: number
+}
+
+export type MarketInventoryAdjustment = {
+  id: string
+  quantityBefore: string
+  quantityAfter: string
+  reason: string
+  createdBy: string
+  createdAt: string
 }
 
 export type SaleRow = {

@@ -6,6 +6,7 @@ import { isProfile } from '@/lib/profile-session'
 import { shipmentStatusLabels } from '@/lib/shipment-status'
 import { ecuadorToday } from '@/lib/report-periods'
 import { isValidIsoDay } from '@/lib/market-data'
+import { marketStockBalance, marketStockMovements } from '@/lib/market-stock'
 
 export type IntegrityCheck = {
   id: string
@@ -327,26 +328,16 @@ export async function getAdminOperations() {
         AND (COALESCE(l.lost, 0) + COALESCE(a.allocated, 0)) > h.quantity
       LIMIT 10
     `,
-    // Integrity check 2: Reception items sold or converted beyond effective received quantity
+    // Integrity check 2: Agro Market lots with a negative balance
     prisma.$queryRaw<{ id: string; receiptNumber: number; excess: Prisma.Decimal }[]>`
-      SELECT ri.id, r."receiptNumber",
-        (COALESCE(v.sold, 0) + COALESCE(c.converted, 0) - COALESCE(ri."saleQuantity", ri."receivedQuantity")) AS excess
+      SELECT ri.id, r."receiptNumber", -${marketStockBalance} AS excess
       FROM "ReceptionItem" ri
       JOIN "Reception" r ON r.id = ri."receptionId"
-      LEFT JOIN (
-        SELECT "receptionItemId", SUM(quantity) AS sold
-        FROM "MarketSale"
-        WHERE "cancelledAt" IS NULL
-        GROUP BY "receptionItemId"
-      ) v ON v."receptionItemId" = ri.id
-      LEFT JOIN (
-        SELECT "parentItemId", SUM("convertedFromQty") AS converted
-        FROM "ReceptionItem"
-        WHERE "deletedAt" IS NULL AND "parentItemId" IS NOT NULL
-        GROUP BY "parentItemId"
-      ) c ON c."parentItemId" = ri.id
-      WHERE ri."deletedAt" IS NULL AND r."deletedAt" IS NULL
-        AND (COALESCE(v.sold, 0) + COALESCE(c.converted, 0)) > COALESCE(ri."saleQuantity", ri."receivedQuantity")
+      JOIN "Shipment" sh ON sh.id = r."shipmentId"
+      JOIN "ShipmentItem" si ON si.id = ri."shipmentItemId"
+      ${marketStockMovements()}
+      WHERE ri."deletedAt" IS NULL AND r."deletedAt" IS NULL AND si."deletedAt" IS NULL
+        AND sh."deletedAt" IS NULL AND sh.status <> 'CANCELLED' AND ${marketStockBalance} < 0
       LIMIT 10
     `,
     // Integrity check 3: Shipment items received beyond shipped quantity
@@ -438,7 +429,7 @@ export async function getAdminOperations() {
       id: 'reception-sales-stock',
       severity: overSoldReceptions.length > 0 ? 'error' : 'ok',
       title: 'Consistencia de existencias en Agro Market',
-      description: 'Verifica que las ventas activas por recibo no superen la cantidad recibida.',
+      description: 'Verifica el saldo por lote después de aplicar ventas, conversiones y ajustes de inventario.',
       count: overSoldReceptions.length,
       samples: overSoldReceptions.map((row) => `REC-${String(row.receiptNumber).padStart(3, '0')}: exceso ${row.excess.toFixed(2)}`),
     },

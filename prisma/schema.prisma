@@ -335,6 +335,7 @@ model ReceptionItem {
   parentItem   ReceptionItem?  @relation("ReceptionItemConversions", fields: [parentItemId], references: [id])
   conversions  ReceptionItem[] @relation("ReceptionItemConversions")
   sales        MarketSale[]
+  stockAdjustments MarketStockAdjustment[]
 
   @@index([receptionId, shipmentItemId])
   @@index([shipmentItemId])
@@ -387,6 +388,20 @@ model MarketSale {
 
   @@index([date, cancelledAt])
   @@index([receptionItemId, cancelledAt])
+}
+
+model MarketStockAdjustment {
+  id               String   @id
+  receptionItemId  String
+  quantityBefore   Decimal  @db.Decimal(18, 2)
+  quantityAfter    Decimal  @db.Decimal(12, 2)
+  reason           String   @db.VarChar(500)
+  createdBy        String
+  createdAt        DateTime @default(now())
+
+  receptionItem ReceptionItem @relation(fields: [receptionItemId], references: [id])
+
+  @@index([receptionItemId, createdAt])
 }
 
 model AuditLog {

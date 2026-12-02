@@ -6,6 +6,7 @@ import { historyQuery } from '@/lib/production-history'
 import { endOfDay } from '@/lib/production-stock'
 import { parseDate, parsePositiveDecimal } from '@/lib/production-validation'
 import { farmSupplier, marketDay, marketWeek, markupPercent, receiptCode, sheetColumns } from '@/lib/market-data'
+import { activeMarketLot, marketLotBalance, marketStockBalance, marketStockMovements } from '@/lib/market-stock'
 import { addDays, ecuadorDateRangeToUtc } from '@/lib/report-periods'
 import { safePercentChange } from '@/lib/report-insights'
 
@@ -19,13 +20,7 @@ const saleInclude = { receptionItem: { include: productInclude } } satisfies Pri
 type Product = Prisma.ReceptionItemGetPayload<{ include: typeof productInclude }>
 type Sale = Prisma.MarketSaleGetPayload<{ include: typeof saleInclude }>
 
-const activeSaleParent = {
-  receptionItem: {
-    deletedAt: null,
-    reception: { deletedAt: null, shipment: { deletedAt: null, status: { not: 'CANCELLED' } } },
-    shipmentItem: { deletedAt: null },
-  },
-} satisfies Prisma.MarketSaleWhereInput
+const activeSaleParent = { receptionItem: activeMarketLot } satisfies Prisma.MarketSaleWhereInput
 
 function effectiveUnit(row: Product) {
   return row.saleUnit ?? row.shipmentItem.unit
@@ -77,29 +72,20 @@ async function stock(request: Request, date: Date, params: URLSearchParams) {
 
   return prisma.$transaction(async (tx) => {
     const available = await tx.$queryRaw<{ id: string; available: Prisma.Decimal }[]>`
-      SELECT ri.id,
-        COALESCE(ri."saleQuantity", ri."receivedQuantity") - totals.sold - conv.converted AS available
+      SELECT ri.id, ${marketStockBalance} AS available
       FROM "ReceptionItem" ri
       JOIN "Reception" r ON r.id = ri."receptionId"
       JOIN "Shipment" sh ON sh.id = r."shipmentId"
       JOIN "ShipmentItem" si ON si.id = ri."shipmentItemId"
       JOIN "Crop" c ON c.id = si."cropId"
-      CROSS JOIN LATERAL (
-        SELECT COALESCE(SUM(s.quantity), 0) AS sold
-        FROM "MarketSale" s WHERE s."receptionItemId" = ri.id AND s."cancelledAt" IS NULL
-        ${excludeId ? Prisma.sql`AND s.id <> ${excludeId}` : Prisma.empty}
-      ) totals
-      CROSS JOIN LATERAL (
-        SELECT COALESCE(SUM(ch."convertedFromQty"), 0) AS converted
-        FROM "ReceptionItem" ch WHERE ch."parentItemId" = ri.id AND ch."deletedAt" IS NULL
-      ) conv
+      ${marketStockMovements(excludeId)}
       WHERE ri."deletedAt" IS NULL AND r."deletedAt" IS NULL AND r."receivedAt" < ${nextDay}
         AND sh."deletedAt" IS NULL AND sh.status <> 'CANCELLED' AND si."deletedAt" IS NULL
-        AND COALESCE(ri."saleQuantity", ri."receivedQuantity") > totals.sold + conv.converted
+        AND ${marketStockBalance} > 0
         ${itemId ? Prisma.sql`AND ri.id = ${itemId}` : Prisma.empty}
         ${likePattern ? Prisma.sql`AND (
-          c.name ILIKE ${likePattern} ESCAPE '\' OR sh.code ILIKE ${likePattern} ESCAPE '\' OR
-          ('REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0')) ILIKE ${likePattern} ESCAPE '\'
+          c.name ILIKE ${likePattern} ESCAPE CHR(92) OR sh.code ILIKE ${likePattern} ESCAPE CHR(92) OR
+          ('REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0')) ILIKE ${likePattern} ESCAPE CHR(92)
         )` : Prisma.empty}
       ORDER BY r."receivedAt" DESC, ri."createdAt" DESC, ri.id ASC
       LIMIT ${take} OFFSET ${skip ?? 0}
@@ -320,29 +306,14 @@ async function save(request: Request, editing: boolean) {
         }
 
         const product = await tx.receptionItem.findFirst({
-          where: {
-            id: input.receptionItemId, deletedAt: null,
-            reception: { deletedAt: null, shipment: { deletedAt: null, status: { not: 'CANCELLED' } } },
-            shipmentItem: { deletedAt: null },
-          },
+          where: { ...activeMarketLot, id: input.receptionItemId },
           include: productInclude,
         })
         if (!product) throw new ProductionError('El producto ya no está disponible en el recibo.', 404)
         if (marketDay(product.reception.receivedAt) > input.date.toISOString().slice(0, 10)) {
           throw new ProductionError('La fecha de venta debe ser igual o posterior a la recepción.')
         }
-        const [sold, converted] = await Promise.all([
-          tx.marketSale.aggregate({
-            where: { receptionItemId: product.id, cancelledAt: null, ...(editing ? { id: { not: id } } : {}) },
-            _sum: { quantity: true },
-          }),
-          tx.receptionItem.aggregate({
-            where: { parentItemId: product.id, deletedAt: null },
-            _sum: { convertedFromQty: true },
-          }),
-        ])
-        const capacity = product.saleQuantity ?? product.receivedQuantity
-        const available = capacity.minus(sold._sum.quantity ?? 0).minus(converted._sum.convertedFromQty ?? 0)
+        const available = await marketLotBalance(tx, product.id, editing ? id : undefined)
         if (available.lt(input.quantity)) {
           throw new ProductionError(`La cantidad supera el saldo disponible de ${Prisma.Decimal.max(available, 0).toFixed(2)}.`, 409)
         }

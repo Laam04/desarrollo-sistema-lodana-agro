@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import Link from 'next/link'
 import { ArrowLeftRight, ClipboardCheck, Image as ImageIcon, Inbox, PackageCheck, Search, Truck } from 'lucide-react'
 import { ApiError, createRequestId, formatDate, formatTimestampDate, invalidateProduction, productionFetch } from '@/lib/production-client'
-import { cents, decimalInput, farmSupplier, formatMarkup, markupPercent, receiptCode, suggestRetailSalePrice, units, usd, type MarketShipment, type MarketShipmentDetail, type PageResult } from '@/lib/market-data'
+import { cents, decimalInput, farmSupplier, formatMarkup, marketInventoryApi, markupPercent, receiptCode, suggestRetailSalePrice, units, usd, type MarketShipment, type MarketShipmentDetail, type PageResult } from '@/lib/market-data'
 import { receivableStatuses, shipmentStatusLabels } from '@/lib/shipment-status'
 import { MarketDialog, MarketError, MarketPagination, marketUi } from '@/components/market-ui'
 import { ReceiptPhotoModal } from '@/components/receipt-photo-field'
@@ -61,7 +61,7 @@ export function MarketReceptions({ historical }: { historical: boolean }) {
   function received(number: number) {
     setNotice(`Recibo ${receiptCode(number)} registrado. Las cantidades recibidas quedaron disponibles para ventas.`)
     if (page > 1 && data?.rows.length === 1) setPage(1)
-    void invalidateProduction('/api/receptions', '/api/market-sales', '/api/shipments', '/api/production-summary', '/api/units')
+    void invalidateProduction('/api/receptions', '/api/market-sales', marketInventoryApi, '/api/shipments', '/api/production-summary', '/api/units')
   }
 
   return (

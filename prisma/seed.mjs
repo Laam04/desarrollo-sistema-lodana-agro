@@ -44,6 +44,7 @@ async function resetDatabase() {
     prisma.systemSetting.deleteMany(),
     prisma.profileAccessConfig.deleteMany(),
     prisma.marketSale.deleteMany(),
+    prisma.marketStockAdjustment.deleteMany(),
     prisma.receptionItem.deleteMany(),
     prisma.reception.deleteMany(),
     prisma.shipmentAllocation.deleteMany(),

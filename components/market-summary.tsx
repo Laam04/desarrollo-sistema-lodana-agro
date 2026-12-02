@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
-import { CalendarDays, ChevronRight, ClipboardCheck, History, ShoppingBasket } from 'lucide-react'
+import { CalendarDays, ChevronRight, ClipboardCheck, History, Package, ShoppingBasket } from 'lucide-react'
 import useSWR from 'swr'
 import { marketDay, marketWeek, units, usd, type MarketSalesSummary, type MarketShipment, type PageResult } from '@/lib/market-data'
 import { formatDate, productionFetch } from '@/lib/production-client'
@@ -27,7 +27,7 @@ export function MarketSummary() {
   return (
     <div className="grid gap-4 sm:gap-5">
       {/* Acciones diarias directas para teléfono */}
-      <section aria-label="Acciones diarias de Agro Market" className="grid gap-3 sm:grid-cols-2">
+      <section aria-label="Acciones diarias de Agro Market" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <Link
           href="/agro-market?seccion=ventas"
           prefetch={false}
@@ -38,7 +38,7 @@ export function MarketSummary() {
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="text-lg font-bold leading-tight">Registrar venta</h2>
-            <p className="mt-0.5 text-sm text-emerald-100">Anota ventas del día y consulta existencias.</p>
+            <p className="mt-0.5 text-sm text-emerald-100">Anota las ventas del día.</p>
           </div>
           <ChevronRight className="size-5 shrink-0 opacity-80 transition group-hover:translate-x-0.5" aria-hidden />
         </Link>
@@ -61,6 +61,21 @@ export function MarketSummary() {
               )}
             </div>
             <p className="mt-0.5 text-sm text-muted-foreground">Confirma envíos que llegan de la finca.</p>
+          </div>
+          <ChevronRight className="size-5 shrink-0 text-muted-foreground/70 transition group-hover:translate-x-0.5 group-hover:text-[#2c6048]" aria-hidden />
+        </Link>
+
+        <Link
+          href="/agro-market?seccion=inventario"
+          prefetch={false}
+          className="group flex items-center gap-3.5 rounded-2xl border-2 border-[#d5e3d7] bg-white p-4 shadow-sm transition active:scale-[0.99] hover:border-[#2c6048] hover:bg-[#f7fbf7] dark:border-[#2d3b32] dark:bg-[#18211c] sm:p-5"
+        >
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+            <Package className="size-6" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-bold leading-tight">Ver inventario</h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">Consulta el stock y ajusta los lotes.</p>
           </div>
           <ChevronRight className="size-5 shrink-0 text-muted-foreground/70 transition group-hover:translate-x-0.5 group-hover:text-[#2c6048]" aria-hidden />
         </Link>

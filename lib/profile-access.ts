@@ -41,11 +41,12 @@ export const profileCatalog: Record<Profile, ProfileMetadata> = {
   reception: {
     profile: 'reception',
     label: 'Agro Market',
-    description: 'Recepción de despachos provenientes de Lodana y gestión comercial de ventas.',
+    description: 'Recepción de despachos de Lodana y gestión de inventario y ventas.',
     homePath: '/agro-market',
     permissions: [
       'Consultar envíos pendientes e historial de recepciones',
       'Confirmar recepciones totales, parciales o con diferencias',
+      'Consultar existencias por producto y ajustar el saldo por lote',
       'Registrar, editar y anular ventas de Agro Market',
       'Consultar resúmenes semanales y exportar hojas de ventas en CSV',
     ],
