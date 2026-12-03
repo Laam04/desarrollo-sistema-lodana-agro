@@ -7,6 +7,8 @@ import { shipmentStatusLabels } from '@/lib/shipment-status'
 import { ecuadorToday } from '@/lib/report-periods'
 import { isValidIsoDay } from '@/lib/market-data'
 import { marketStockBalance, marketStockMovements } from '@/lib/market-stock'
+import { getMarketStockAlerts } from '@/lib/market-stock-alerts'
+import { serializeShipmentReport, shipmentReportSelect } from '@/lib/shipment-reports'
 
 export type IntegrityCheck = {
   id: string
@@ -44,6 +46,8 @@ export async function getAdminOverview() {
     lastAutomationRun,
     recentAudit,
     config,
+    unreadDiscrepancyReports,
+    totalShipmentReports,
   ] = await Promise.all([
     prisma.crop.count({ where: { deletedAt: null, active: true } }),
     prisma.crop.count({ where: { deletedAt: null, active: false } }),
@@ -108,6 +112,12 @@ export async function getAdminOverview() {
       },
     }),
     getSystemConfig(),
+    prisma.shipmentReport.count({
+      where: { kind: 'DISCREPANCY', acknowledgedAt: null, shipment: { deletedAt: null } },
+    }),
+    prisma.shipmentReport.count({
+      where: { shipment: { deletedAt: null } },
+    }),
   ])
 
   const statusCount = (codes: string[]) =>
@@ -149,6 +159,8 @@ export async function getAdminOverview() {
         received: receivedShipments,
         withDifferences: diffShipments,
         cancelled: cancelledShipments,
+        unreadDiscrepancyReports,
+        totalShipmentReports,
       },
       market: {
         sales30dUsd: activeSales30d._sum.total?.toNumber() ?? 0,
@@ -235,28 +247,52 @@ export async function getAdminOperations() {
     invalidCostAllocations,
     unclassifiedLossesCount,
     staleShipments,
+    shipmentReportsRaw,
+    unreadDiscrepancyCount,
+    marketStockAlerts,
   ] = await Promise.all([
     prisma.shipment.findMany({
       where: { deletedAt: null, status: { in: ['IN_TRANSIT', 'ACTIVE', 'PARTIALLY_RECEIVED'] } },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       take: 40,
-      include: {
+      select: {
+        id: true,
+        code: true,
+        date: true,
+        status: true,
+        notes: true,
+        noteImageName: true,
+        createdBy: true,
+        updatedAt: true,
         items: {
           where: { deletedAt: null },
+          orderBy: { id: 'asc' },
           include: {
             crop: { select: { name: true } },
             variety: { select: { name: true } },
+            productionArea: { select: { name: true } },
             unit: { select: { name: true } },
             receptionItems: {
-              where: { deletedAt: null, reception: { deletedAt: null } },
+              where: { deletedAt: null, parentItemId: null, reception: { deletedAt: null } },
               select: { receivedQuantity: true },
             },
           },
         },
         receptions: {
           where: { deletedAt: null },
-          select: { id: true, receiptNumber: true, receivedAt: true },
+          select: {
+            id: true,
+            receiptNumber: true,
+            receivedAt: true,
+            receivedBy: true,
+            notes: true,
+            closesWithDifferences: true,
+          },
           orderBy: { receivedAt: 'desc' },
+        },
+        reports: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: shipmentReportSelect,
         },
       },
     }),
@@ -264,18 +300,44 @@ export async function getAdminOperations() {
       where: { deletedAt: null, status: 'RECEIVED_WITH_DIFFERENCES' },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       take: 40,
-      include: {
+      select: {
+        id: true,
+        code: true,
+        date: true,
+        status: true,
+        notes: true,
+        noteImageName: true,
+        createdBy: true,
+        updatedAt: true,
         items: {
           where: { deletedAt: null },
+          orderBy: { id: 'asc' },
           include: {
             crop: { select: { name: true } },
             variety: { select: { name: true } },
+            productionArea: { select: { name: true } },
             unit: { select: { name: true } },
             receptionItems: {
-              where: { deletedAt: null, reception: { deletedAt: null } },
+              where: { deletedAt: null, parentItemId: null, reception: { deletedAt: null } },
               select: { receivedQuantity: true },
             },
           },
+        },
+        receptions: {
+          where: { deletedAt: null },
+          select: {
+            id: true,
+            receiptNumber: true,
+            receivedAt: true,
+            receivedBy: true,
+            notes: true,
+            closesWithDifferences: true,
+          },
+          orderBy: { receivedAt: 'desc' },
+        },
+        reports: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: shipmentReportSelect,
         },
       },
     }),
@@ -390,31 +452,80 @@ export async function getAdminOperations() {
       orderBy: { date: 'asc' },
       take: 10,
     }),
+    prisma.shipmentReport.findMany({
+      where: { shipment: { deletedAt: null } },
+      select: shipmentReportSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 60,
+    }),
+    prisma.shipmentReport.count({
+      where: { kind: 'DISCREPANCY', acknowledgedAt: null, shipment: { deletedAt: null } },
+    }),
+    getMarketStockAlerts(now),
   ])
 
-  const formatShipment = (shipment: typeof pendingShipmentsRaw[number]) => ({
-    id: shipment.id,
-    code: shipment.code,
-    date: shipment.date.toISOString().slice(0, 10),
-    status: shipment.status,
-    statusLabel: shipmentStatusLabels[shipment.status] ?? shipment.status,
-    createdBy: shipment.createdBy,
-    notes: shipment.notes,
-    receiptCount: 'receptions' in shipment ? shipment.receptions.length : undefined,
-    items: shipment.items.map((item) => {
+  const formatShipment = (shipment: typeof pendingShipmentsRaw[number]) => {
+    const reports = shipment.reports.map(serializeShipmentReport)
+    const hasNoteImage = Boolean(shipment.noteImageName)
+    let estimatedTotalUsd = 0
+    const items = shipment.items.map((item) => {
       const sent = item.quantity.toNumber()
       const received = item.receptionItems.reduce((s, r) => s + r.receivedQuantity.toNumber(), 0)
+      const unitPrice = item.estimatedUnitPrice ? item.estimatedUnitPrice.toNumber() : null
+      const lineTotal = item.estimatedTotalAmount
+        ? item.estimatedTotalAmount.toNumber()
+        : unitPrice !== null
+          ? Math.round(sent * unitPrice * 100) / 100
+          : null
+      if (lineTotal !== null) estimatedTotalUsd += lineTotal
       return {
         id: item.id,
         crop: item.crop.name,
         variety: item.variety?.name ?? null,
+        area: item.productionArea?.name ?? null,
         unit: item.unit.name,
         sent,
         received,
         difference: Math.max(0, Math.round((sent - received) * 100) / 100),
+        estimatedUnitPrice: unitPrice,
+        estimatedTotalAmount: lineTotal,
+        notes: item.notes ?? null,
       }
-    }),
-  })
+    })
+    return {
+      id: shipment.id,
+      code: shipment.code,
+      date: shipment.date.toISOString().slice(0, 10),
+      status: shipment.status,
+      statusLabel: shipmentStatusLabels[shipment.status] ?? shipment.status,
+      createdBy: shipment.createdBy,
+      notes: shipment.notes,
+      hasNoteImage,
+      noteImageName: shipment.noteImageName,
+      noteImageUrl: hasNoteImage ? `/api/shipments/${shipment.id}/photo?v=${shipment.updatedAt.getTime()}` : null,
+      estimatedTotalUsd: Math.round(estimatedTotalUsd * 100) / 100,
+      receiptCount: shipment.receptions.length,
+      receptions: shipment.receptions.map((r) => ({
+        id: r.id,
+        receiptNumber: r.receiptNumber,
+        receivedAt: r.receivedAt.toISOString(),
+        receivedBy: r.receivedBy,
+        notes: r.notes,
+        closesWithDifferences: r.closesWithDifferences,
+      })),
+      reports,
+      dispatchReport: reports.find((r) => r.kind === 'DISPATCH') ?? null,
+      discrepancyReports: reports.filter((r) => r.kind === 'DISCREPANCY'),
+      unreadDiscrepancyCount: reports.filter((r) => r.kind === 'DISCREPANCY' && !r.acknowledgedAt).length,
+      items,
+    }
+  }
+
+  const serializedReports = shipmentReportsRaw.map(serializeShipmentReport)
+  const unreadDiscrepancySamples = serializedReports
+    .filter((r) => r.kind === 'DISCREPANCY' && !r.acknowledgedAt)
+    .slice(0, 10)
+    .map((r) => `${r.reportCode} · ${r.payload.shipmentCode}`)
 
   const integrityChecks: IntegrityCheck[] = [
     {
@@ -465,31 +576,36 @@ export async function getAdminOperations() {
       count: staleShipments.length,
       samples: staleShipments.map((s) => `${s.code} (${s.date.toISOString().slice(0, 10)})`),
     },
+    {
+      id: 'unread-discrepancy-reports',
+      severity: unreadDiscrepancyCount > 0 ? 'warning' : 'ok',
+      title: 'Informes de entregas incompletas sin revisar',
+      description: 'Informes enviados por Agro Market a Lodana que todavía esperan confirmación de revisión.',
+      count: unreadDiscrepancyCount,
+      samples: unreadDiscrepancySamples,
+    },
+    {
+      id: 'market-low-stock',
+      severity:
+        marketStockAlerts.criticalCount > 0
+          ? 'error'
+          : marketStockAlerts.lowStockCount > 0
+            ? 'warning'
+            : 'ok',
+      title: 'Productos con stock bajo en Agro Market',
+      description: `Productos cuyas existencias disponibles llegaron al mínimo configurado (general: ${marketStockAlerts.config.defaultThreshold}).`,
+      count: marketStockAlerts.lowStockCount,
+      samples: marketStockAlerts.alerts
+        .slice(0, 10)
+        .map((a) => `${a.crop}${a.variety ? ` · ${a.variety}` : ''}: ${a.available} ${a.unit} (mín. ${a.threshold})`),
+    },
   ]
 
   return {
     pendingShipments: pendingShipmentsRaw.map(formatShipment),
-    differenceShipments: diffShipmentsRaw.map((shipment) => ({
-      id: shipment.id,
-      code: shipment.code,
-      date: shipment.date.toISOString().slice(0, 10),
-      status: shipment.status,
-      statusLabel: shipmentStatusLabels[shipment.status] ?? shipment.status,
-      notes: shipment.notes,
-      items: shipment.items.map((item) => {
-        const sent = item.quantity.toNumber()
-        const received = item.receptionItems.reduce((s, r) => s + r.receivedQuantity.toNumber(), 0)
-        return {
-          id: item.id,
-          crop: item.crop.name,
-          variety: item.variety?.name ?? null,
-          unit: item.unit.name,
-          sent,
-          received,
-          difference: Math.max(0, Math.round((sent - received) * 100) / 100),
-        }
-      }),
-    })),
+    differenceShipments: diffShipmentsRaw.map(formatShipment),
+    shipmentReports: serializedReports,
+    unreadDiscrepancyCount,
     cancelledShipments: cancelledShipmentsRaw.map((row) => ({
       ...row,
       date: row.date.toISOString().slice(0, 10),

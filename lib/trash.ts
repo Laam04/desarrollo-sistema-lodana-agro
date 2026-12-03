@@ -83,6 +83,28 @@ export async function moveToTrash(tx: Transaction, entityType: Entity, id: strin
       delete sanitizedSnapshot[heavyField]
     }
   }
+  if (entityType === 'harvest') {
+    const h = await tx.harvest.findUnique({
+      where: { id },
+      select: { date: true, quantity: true, crop: { select: { name: true } }, unit: { select: { name: true } } },
+    })
+    if (h) {
+      sanitizedSnapshot.name = `${h.crop.name} · ${h.quantity.toFixed(2)} ${h.unit.name} (${h.date.toISOString().slice(0, 10)})`
+    }
+  } else if (entityType === 'loss') {
+    const l = await tx.loss.findUnique({
+      where: { id },
+      select: {
+        date: true,
+        quantity: true,
+        reason: { select: { name: true } },
+        harvest: { select: { crop: { select: { name: true } }, unit: { select: { name: true } } } },
+      },
+    })
+    if (l) {
+      sanitizedSnapshot.name = `${l.harvest.crop.name} · -${l.quantity.toFixed(2)} ${l.harvest.unit.name} (${l.reason.name})`
+    }
+  }
   await tx.trashEntry.create({
     data: { entityType, entityId: id, groupId, deletedAt, purgeAt, deletedBy, snapshotJson: sanitizedSnapshot as Prisma.InputJsonValue },
   })
@@ -137,7 +159,12 @@ export async function restoreTrash(
       if (typeof parentId !== 'string' || !isEntity(parentType)) continue
       const parent = await model(tx, parentType).findUnique({ where: { id: parentId } })
       if (!parent) throw new ProductionError('Falta un registro asociado.', 409)
-      if (!parent.deletedAt) continue
+      if (!parent.deletedAt) {
+        if ('active' in parent && parent.active === false && (entityType === 'harvest' || entityType === 'loss')) {
+          throw new ProductionError('Reactiva primero el cultivo, unidad o catálogo asociado antes de restaurar este registro.', 409)
+        }
+        continue
+      }
       const parentEntry = await tx.trashEntry.findFirst({
         where: { ...canRestore, entityType: parentType, entityId: parentId, deletedAt: parent.deletedAt },
       })

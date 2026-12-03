@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useState } from 'react'
 import useSWR from 'swr'
 import {
   Activity,
@@ -23,6 +24,8 @@ import { AdminAuditPanel } from '@/components/admin-audit'
 import { AdminOperationsPanel } from '@/components/admin-operations'
 import { AdminSettingsPanel } from '@/components/admin-settings'
 import { MarketError, marketUi } from '@/components/market-ui'
+import { MarketStockAlertBell } from '@/components/market-stock-alerts'
+import { LodanaDiscrepancyInbox, ShipmentReportModal } from '@/components/shipment-report-modal'
 import { productionFetch } from '@/lib/production-client'
 import { units, usd } from '@/lib/market-data'
 
@@ -34,7 +37,15 @@ type OverviewResponse = {
     crops: { active: number; inactive: number; units: number; zones: number }
     harvests: { total: number; last30Days: number; activeLosses: number }
     costs: { currentMonthUsd: number; currentMonthCount: number }
-    shipments: { pending: number; partial: number; received: number; withDifferences: number; cancelled: number }
+    shipments: {
+      pending: number
+      partial: number
+      received: number
+      withDifferences: number
+      cancelled: number
+      unreadDiscrepancyReports?: number
+      totalShipmentReports?: number
+    }
     market: { sales30dUsd: number; sales30dCount: number; cancelled30dCount: number }
     trash: { recoverable: number }
     security: { totalProfiles: number; disabledProfiles: number; activeSessions: number; lockedClients: number }
@@ -70,6 +81,7 @@ const dtFmt = new Intl.DateTimeFormat('es-EC', {
 
 function AdminOverviewSection() {
   const { data, error, isLoading, mutate } = useSWR<OverviewResponse>('/api/admin/overview', productionFetch)
+  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
 
   if (error) return <MarketError message={error.message} retry={() => mutate()} />
   if (isLoading || !data) {
@@ -99,7 +111,7 @@ function AdminOverviewSection() {
     {
       label: 'Despachos por atender',
       value: String(kpis.shipments.pending + kpis.shipments.partial),
-      detail: `${kpis.shipments.pending} en tránsito · ${kpis.shipments.partial} parciales · ${kpis.shipments.withDifferences} con dif.`,
+      detail: `${kpis.shipments.pending} en tránsito · ${kpis.shipments.partial} parciales · ${kpis.shipments.withDifferences} con dif.${(kpis.shipments.unreadDiscrepancyReports ?? 0) > 0 ? ` · ${kpis.shipments.unreadDiscrepancyReports} informe(s) sin revisar` : ''}`,
       icon: Truck,
     },
     {
@@ -124,6 +136,11 @@ function AdminOverviewSection() {
 
   return (
     <div className="grid gap-6">
+      <LodanaDiscrepancyInbox
+        compact
+        onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
+      />
+
       {/* Tarjetas KPI de supervisión */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {cards.map(({ label, value, detail, icon: Icon }) => (
@@ -210,6 +227,14 @@ function AdminOverviewSection() {
           )}
         </div>
       </section>
+
+      <ShipmentReportModal
+        shipmentId={reportModal?.shipmentId ?? null}
+        initialReportId={reportModal?.reportId}
+        canAcknowledge
+        onClose={() => setReportModal(null)}
+        onAcknowledged={() => void mutate()}
+      />
     </div>
   )
 }
@@ -267,6 +292,7 @@ export function AdminWorkspace() {
       path="/administracion"
       sections={sections}
       renderSection={renderSection}
+      headerExtra={<MarketStockAlertBell />}
     />
   )
 }

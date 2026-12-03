@@ -10,6 +10,7 @@ function deny(message: string, status: number) {
 
 const routeAcl: readonly { prefix: string; roles: readonly Profile[] }[] = [
   { prefix: '/api/receptions', roles: ['reception', 'admin'] },
+  { prefix: '/api/shipment-reports', roles: ['production', 'reception', 'admin'] },
   { prefix: '/api/market-sales', roles: ['reception', 'admin'] },
   { prefix: '/api/market-inventory', roles: ['reception', 'admin'] },
   { prefix: '/agro-market', roles: ['reception', 'admin'] },

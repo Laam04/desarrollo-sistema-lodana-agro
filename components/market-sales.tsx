@@ -1,13 +1,14 @@
 'use client'
 
 import { Combobox } from '@base-ui/react/combobox'
-import { useSearchParams } from 'next/navigation'
-import { useDeferredValue, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeftRight, Banknote, ChevronDown, Download, Pencil, Plus, Search, ShoppingBasket, Trash2, X } from 'lucide-react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeftRight, Banknote, ChevronDown, Download, Loader2, Pencil, Plus, Search, ShoppingBasket, Trash2, X } from 'lucide-react'
 import useSWR from 'swr'
-import { ApiError, createRequestId, formatDate, invalidateProduction, productionFetch } from '@/lib/production-client'
+import { ApiError, createRequestId, formatDate, formatTimestampDate, invalidateProduction, productionFetch } from '@/lib/production-client'
 import { cents, decimalInput, farmSupplier, formatMarkup, isValidIsoDay, marketDay, marketInventoryApi, marketWeek, markupPercent, receiptCode, salesValue, sheetColumns, suggestRetailSalePrice, units, usd, type PageResult, type SaleRow, type SalesDay, type StockRow } from '@/lib/market-data'
 import { MarketDialog, MarketError, MarketPagination, marketUi } from '@/components/market-ui'
+import { marketAlertsApi } from '@/components/market-stock-alerts'
 import { navigateWithTransition } from '@/components/route-transition-overlay'
 
 const salesApi = '/api/market-sales'
@@ -17,8 +18,18 @@ function stockLabel(item: SaleRow['product']) {
 }
 
 export function MarketSales() {
-  const initialLotId = useSearchParams().get('lote')
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const lotParam = searchParams.get('lote')
+  const [initialLotId, setInitialLotId] = useState<string | null>(lotParam)
   const [date, setDate] = useState(marketDay)
+
+  useEffect(() => {
+    if (lotParam) {
+      setInitialLotId(lotParam)
+      router.replace('/agro-market?seccion=ventas', { scroll: false })
+    }
+  }, [lotParam, router])
   const [period, setPeriod] = useState<'day' | 'week'>('week')
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<SaleRow | null>(null)
@@ -74,6 +85,7 @@ export function MarketSales() {
 
   function saved(message: string) {
     setEditing(null)
+    setInitialLotId(null)
     setNotice(message)
     setPage(1)
     void invalidateProduction(salesApi, marketInventoryApi, '/api/production-summary')
@@ -203,8 +215,18 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
   date: string; editing: SaleRow | null; initialLotId: string | null; onSaved: (message: string) => void; stopEditing: () => void
 }) {
   const [query, setQuery] = useState('')
-  const search = useDeferredValue(query)
+  const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setSearch('')
+      return
+    }
+    const timer = window.setTimeout(() => setSearch(trimmed), 180)
+    return () => window.clearTimeout(timer)
+  }, [query])
   const [selectedProduct, setProduct] = useState<SaleRow['product'] | null | undefined>(editing?.product ?? (initialLotId ? undefined : null))
   const [quantity, setQuantity] = useState(editing?.quantity ?? '')
   const [price, setPrice] = useState(editing?.unitPrice ?? '')
@@ -219,24 +241,35 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
   const [convertUnitId, setConvertUnitId] = useState('')
   const [convertUnitName, setConvertUnitName] = useState('')
   const [convertQty, setConvertQty] = useState('')
+  const [convertPrice, setConvertPrice] = useState('')
   const [convertBusy, setConvertBusy] = useState(false)
   const [convertError, setConvertError] = useState('')
+  const convertReplay = useRef<{ draft: string; id: string } | null>(null)
 
   const stockParams = { view: 'stock', date, ...(editing ? { excludeSaleId: editing.id } : {}) }
-  const { data, error: stockError, mutate: reloadStock } = useSWR<PageResult<StockRow>>(
-    salesApi + '?' + new URLSearchParams({ ...stockParams, q: search, page: String(page) }), productionFetch,
+  const { data, error: stockError, isValidating: stockValidating, mutate: reloadStock } = useSWR<PageResult<StockRow>>(
+    salesApi + '?' + new URLSearchParams({ ...stockParams, q: search, page: String(page) }),
+    productionFetch,
+    { keepPreviousData: true, revalidateOnFocus: false },
   )
   const itemId = selectedProduct === undefined ? initialLotId : selectedProduct?.id
   const { data: selection, error: selectionError, mutate: reloadSelection } = useSWR<PageResult<StockRow>>(
     itemId ? salesApi + '?' + new URLSearchParams({ ...stockParams, itemId, page: '1' }) : null,
     productionFetch,
+    { keepPreviousData: true },
   )
   const { data: unitOptions = [] } = useSWR<{ id: string; name: string }[]>(
     convertOpen ? '/api/units' : null,
     productionFetch,
   )
+  const { data: alertsMeta } = useSWR<{ config: { enabled: boolean; defaultThreshold: number; overrides: Record<string, number> } }>(
+    marketAlertsApi,
+    productionFetch,
+    { keepPreviousData: true },
+  )
 
-  const products = query === search ? data?.rows ?? [] : []
+  const products = data?.rows ?? []
+  const searching = stockValidating || query.trim() !== search
   const liveSelection = selection?.rows[0] ?? null
   const product = selectedProduct === undefined ? liveSelection : selectedProduct
   const available = liveSelection?.available
@@ -268,6 +301,21 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
       setConvertError('Elige la nueva unidad e indica cuántas unidades equivalentes resultan.')
       return
     }
+    if (convertPrice.trim() && !cents(convertPrice)) {
+      setConvertError('El precio sugerido al cliente debe ser positivo de hasta dos decimales.')
+      return
+    }
+    const draftBody = {
+      receptionItemId: product.id,
+      expectedQuantity: available,
+      ...(convertUnitId === '__custom__' ? { targetUnitName: convertUnitName.trim() } : { targetUnitId: convertUnitId }),
+      targetQuantity: decimalInput(convertQty),
+      ...(convertPrice.trim() ? { customerUnitPrice: decimalInput(convertPrice) } : {}),
+    }
+    const draftKey = JSON.stringify(draftBody)
+    if (convertReplay.current?.draft !== draftKey) {
+      convertReplay.current = { draft: draftKey, id: createRequestId() }
+    }
     setConvertBusy(true)
     try {
       const converted = await productionFetch<{
@@ -281,25 +329,31 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          receptionItemId: product.id,
-          ...(convertUnitId === '__custom__' ? { targetUnitName: convertUnitName.trim() } : { targetUnitId: convertUnitId }),
-          targetQuantity: decimalInput(convertQty),
+          ...draftBody,
+          requestId: convertReplay.current.id,
         }),
       })
+      convertReplay.current = null
       setConvertOpen(false)
       setConvertUnitId('')
       setConvertUnitName('')
       setConvertQty('')
+      setConvertPrice('')
       setProduct(null)
       setQuantity('')
       setPrice('')
       void reloadStock()
-      void invalidateProduction(salesApi, '/api/receptions', '/api/units')
+      void invalidateProduction(salesApi, marketInventoryApi, '/api/receptions', '/api/units')
       onSaved(
         `Presentación cambiada: ${converted.fromQuantity} ${converted.fromUnit} → ${converted.toQuantity} ${converted.toUnit} de ${converted.crop}.`,
       )
     } catch (failure) {
       setConvertError(failure instanceof Error ? failure.message : 'No se pudo cambiar la presentación.')
+      if (failure instanceof ApiError && (failure.status === 409 || failure.status === 404)) {
+        convertReplay.current = null
+        void reloadSelection()
+        void reloadStock()
+      }
     } finally {
       setConvertBusy(false)
     }
@@ -321,12 +375,27 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
         method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editing ? { ...payload, id: editing.id, updatedAt: editing.updatedAt } : { ...payload, requestId: replay.current.id }),
       })
+      const remainingAfter =
+        available !== undefined ? Math.max(0, Number(available) - Number(decimalInput(quantity))) : null
+      const alertCfg = alertsMeta?.config
+      const productThreshold =
+        alertCfg && product?.cropId && product?.unitId
+          ? (alertCfg.overrides[`${product.cropId}:${product.varietyId ?? ''}:${product.unitId}`] ?? alertCfg.defaultThreshold)
+          : alertCfg?.defaultThreshold ?? 5
+      let stockNote = ''
+      if (!editing && remainingAfter !== null) {
+        if (remainingAfter <= 0) {
+          stockNote = ` Alerta: el lote ${receiptCode(product.receiptNumber)} de ${product.crop} quedó agotado.`
+        } else if (alertCfg?.enabled !== false && productThreshold > 0 && remainingAfter <= productThreshold) {
+          stockNote = ` Alerta de stock bajo: quedan ${units(remainingAfter)} ${product.unit} de ${product.crop} en este lote.`
+        }
+      }
       replay.current = null
       setRetrying(false)
       if (!editing) setProduct(null)
       setQuantity('')
       setPrice('')
-      onSaved(editing ? 'Cambios guardados en la venta.' : 'Venta registrada.')
+      onSaved((editing ? 'Cambios guardados en la venta.' : 'Venta registrada.') + stockNote)
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'No se pudo guardar la venta.'
       const uncertain = !editing && (!(failure instanceof ApiError) || failure.status < 400 || failure.status >= 500)
@@ -375,14 +444,13 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
           }}
         >
           <div className="grid gap-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-h-6 items-center justify-between gap-2">
               <Combobox.Label className="text-sm font-medium">Producto del recibo</Combobox.Label>
-              {!product && (data?.hasNext || page > 1) && (
-                <MarketPagination page={page} hasNext={data?.hasNext} selectPage={(next) => {
-                  setPage(next)
-                  stockInput.current?.focus()
-                  setPickerOpen(true)
-                }} />
+              {searching && pickerOpen && (
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <Loader2 className="size-3 animate-spin" aria-hidden />
+                  Buscando…
+                </span>
               )}
             </div>
             <Combobox.InputGroup className="relative">
@@ -395,19 +463,45 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
             </Combobox.InputGroup>
           </div>
           <Combobox.Portal>
-            <Combobox.Positioner sideOffset={4} className="z-40 w-(--anchor-width)">
+            <Combobox.Positioner
+              side="bottom"
+              align="start"
+              sideOffset={6}
+              collisionAvoidance={{ side: 'none', align: 'shift', fallbackAxisSide: 'none' }}
+              className="z-40 w-(--anchor-width)"
+            >
               <Combobox.Popup className="overflow-hidden rounded-xl border border-border bg-background shadow-lg">
-                <Combobox.Empty className="px-3 py-2 text-sm text-muted-foreground empty:hidden">
-                  {stockError ? 'No se pudo consultar el saldo.' : !data || query !== search ? 'Buscando productos…' : 'No hay productos con saldo para esta búsqueda.'}
+                <Combobox.Empty className="px-3 py-2.5 text-sm text-muted-foreground empty:hidden">
+                  {stockError
+                    ? 'No se pudo consultar el saldo.'
+                    : !data || searching
+                      ? 'Buscando productos…'
+                      : 'No hay productos con saldo para esta búsqueda.'}
                 </Combobox.Empty>
-                <Combobox.List className="max-h-[min(16rem,var(--available-height))] overflow-auto empty:hidden">
+                <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain empty:hidden">
                   {(item: StockRow) => (
                     <Combobox.Item key={item.id} value={item} className="grid cursor-pointer gap-0.5 px-3 py-2 text-sm data-highlighted:bg-muted data-selected:font-semibold">
                       <span>{stockLabel(item)}</span>
-                      <span className="text-xs text-muted-foreground">{item.shipmentCode} · Saldo de {units(item.available)} {item.unit}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {item.shipmentCode} · Recibido {formatTimestampDate(item.receivedAt)} · Saldo de {units(item.available)} {item.unit}
+                      </span>
                     </Combobox.Item>
                   )}
                 </Combobox.List>
+                {!product && (data?.hasNext || page > 1) && (
+                  <div className="flex items-center justify-between border-t border-border bg-muted/30 px-3 py-2">
+                    <span className="text-xs text-muted-foreground">Página {page}</span>
+                    <MarketPagination
+                      page={page}
+                      hasNext={data?.hasNext}
+                      selectPage={(next) => {
+                        setPage(next)
+                        stockInput.current?.focus()
+                        setPickerOpen(true)
+                      }}
+                    />
+                  </div>
+                )}
               </Combobox.Popup>
             </Combobox.Positioner>
           </Combobox.Portal>
@@ -435,6 +529,8 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
                     setConvertUnitId('')
                     setConvertUnitName('')
                     setConvertQty('')
+                    setConvertPrice('')
+                    convertReplay.current = null
                     setConvertOpen(true)
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7d3bc] bg-emerald-50/70 px-3 py-1.5 text-xs font-semibold text-[#1f4834] transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
@@ -541,6 +637,17 @@ function SaleEditor({ date, editing, initialLotId, onSaved, stopEditing }: {
               placeholder="Ej. 100"
               value={convertQty}
               onChange={(e) => setConvertQty(e.target.value)}
+              className={marketUi.input}
+            />
+          </label>
+          <label className="grid gap-1 text-sm font-medium">
+            Precio sugerido al cliente ($) — opcional
+            <input
+              inputMode="decimal"
+              maxLength={13}
+              placeholder="Ej. 0.50"
+              value={convertPrice}
+              onChange={(e) => setConvertPrice(e.target.value)}
               className={marketUi.input}
             />
           </label>

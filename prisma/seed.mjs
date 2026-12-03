@@ -43,6 +43,7 @@ async function resetDatabase() {
     prisma.reportAutomationRun.deleteMany(),
     prisma.systemSetting.deleteMany(),
     prisma.profileAccessConfig.deleteMany(),
+    prisma.shipmentReport.deleteMany(),
     prisma.marketSale.deleteMany(),
     prisma.marketStockAdjustment.deleteMany(),
     prisma.receptionItem.deleteMany(),
@@ -68,6 +69,7 @@ async function resetDatabase() {
     prisma.profileLoginAttempt.deleteMany(),
   ])
   await prisma.$executeRawUnsafe('ALTER SEQUENCE "Reception_receiptNumber_seq" RESTART WITH 1')
+  await prisma.$executeRawUnsafe('ALTER SEQUENCE "ShipmentReport_reportNumber_seq" RESTART WITH 1')
 }
 
 async function main() {

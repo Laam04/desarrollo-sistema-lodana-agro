@@ -14,6 +14,15 @@ export async function POST(request: Request) {
     const targetUnitId = typeof body.targetUnitId === 'string' ? body.targetUnitId : ''
     const targetUnitName = cleanName(body.targetUnitName)
     const targetQuantity = parsePositiveDecimal(body.targetQuantity)
+    const expectedQuantity =
+      body.expectedQuantity === undefined || body.expectedQuantity === null || body.expectedQuantity === ''
+        ? null
+        : parsePositiveDecimal(body.expectedQuantity)
+    const requestId =
+      typeof body.requestId === 'string' &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId)
+        ? body.requestId.toLowerCase()
+        : null
     const customerUnitPrice =
       body.customerUnitPrice === undefined || body.customerUnitPrice === null || body.customerUnitPrice === ''
         ? null
@@ -23,11 +32,42 @@ export async function POST(request: Request) {
     if (!receptionItemId || (!targetUnitId && !targetUnitName) || !targetQuantity) {
       throw new ProductionError('Selecciona el producto recibido, la nueva unidad y la cantidad equivalente.')
     }
+    if (body.expectedQuantity != null && body.expectedQuantity !== '' && expectedQuantity === null) {
+      throw new ProductionError('El saldo esperado del lote no es válido.')
+    }
     if (body.customerUnitPrice != null && body.customerUnitPrice !== '' && customerUnitPrice === null) {
       throw new ProductionError('El precio referencial debe ser positivo de hasta dos decimales.')
     }
 
     const result = await runSerializable(async (tx) => {
+      if (requestId) {
+        const existing = await tx.receptionItem.findUnique({
+          where: { id: requestId },
+          include: {
+            saleUnit: true,
+            shipmentItem: { include: { crop: true, unit: true } },
+            parentItem: { include: { saleUnit: true } },
+          },
+        })
+        if (existing) {
+          if (existing.parentItemId !== receptionItemId || !existing.saleQuantity?.eq(targetQuantity)) {
+            throw new ProductionError('La clave de solicitud ya corresponde a otro cambio de presentación.', 409)
+          }
+          const fromUnit = existing.parentItem?.saleUnit?.name ?? existing.shipmentItem.unit.name
+          return {
+            created: false,
+            data: {
+              id: existing.id,
+              crop: existing.shipmentItem.crop.name,
+              fromQuantity: (existing.convertedFromQty ?? new Prisma.Decimal(0)).toFixed(2),
+              fromUnit,
+              toQuantity: existing.saleQuantity.toFixed(2),
+              toUnit: existing.saleUnit?.name ?? existing.shipmentItem.unit.name,
+              newUnitCost: existing.saleUnitCost ? existing.saleUnitCost.toFixed(2) : null,
+            },
+          }
+        }
+      }
       const source = await tx.receptionItem.findFirst({
         where: { ...activeMarketLot, id: receptionItemId },
         include: {
@@ -79,6 +119,12 @@ export async function POST(request: Request) {
       if (available.lte(0)) {
         throw new ProductionError('Este producto ya no tiene saldo disponible para cambiar de presentación.', 409)
       }
+      if (expectedQuantity !== null && !available.eq(expectedQuantity)) {
+        throw new ProductionError(
+          `El saldo del lote cambió (actual: ${available.toFixed(2)} ${currentUnitName}). Actualiza y verifica la cantidad equivalente.`,
+          409,
+        )
+      }
       if (available.gte('10000000000')) {
         throw new ProductionError('El saldo supera la cantidad máxima que se puede convertir en un solo cambio.', 409)
       }
@@ -97,6 +143,7 @@ export async function POST(request: Request) {
 
       const created = await tx.receptionItem.create({
         data: {
+          ...(requestId ? { id: requestId } : {}),
           receptionId: source.receptionId,
           shipmentItemId: source.shipmentItemId,
           parentItemId: source.id,
@@ -137,17 +184,20 @@ export async function POST(request: Request) {
       })
 
       return {
-        id: created.id,
-        crop: source.shipmentItem.crop.name,
-        fromQuantity: available.toFixed(2),
-        fromUnit: currentUnitName,
-        toQuantity: targetQuantity.toFixed(2),
-        toUnit: targetUnit.name,
-        newUnitCost: newUnitCost ? newUnitCost.toFixed(2) : null,
+        created: true,
+        data: {
+          id: created.id,
+          crop: source.shipmentItem.crop.name,
+          fromQuantity: available.toFixed(2),
+          fromUnit: currentUnitName,
+          toQuantity: targetQuantity.toFixed(2),
+          toUnit: targetUnit.name,
+          newUnitCost: newUnitCost ? newUnitCost.toFixed(2) : null,
+        },
       }
     })
 
-    return NextResponse.json(result, { status: 201 })
+    return NextResponse.json(result.data, { status: result.created ? 201 : 200 })
   } catch (error) {
     return productionError(error, 'No se pudo cambiar la presentación del producto.')
   }

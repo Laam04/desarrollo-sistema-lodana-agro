@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ExternalLink, ImagePlus, Loader2, Trash2, X } from 'lucide-react'
+import { Camera, Download, ExternalLink, ImagePlus, Loader2, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 
 const MAX_RAW_FILE_BYTES = 12 * 1024 * 1024
 const MAX_DIMENSION = 1400
@@ -120,7 +120,7 @@ export function ReceiptPhotoField({
         type="file"
         accept="image/*"
         capture="environment"
-        aria-label="Tomar foto de la factura"
+        aria-label="Tomar foto con la cámara"
         className="sr-only"
         onChange={(e) => void handleFileChange(e.target.files?.[0])}
       />
@@ -128,7 +128,7 @@ export function ReceiptPhotoField({
         ref={galleryInputRef}
         type="file"
         accept="image/*"
-        aria-label="Subir imagen de la factura"
+        aria-label="Subir imagen desde el dispositivo"
         className="sr-only"
         onChange={(e) => void handleFileChange(e.target.files?.[0])}
       />
@@ -169,15 +169,24 @@ export function ReceiptPhotoField({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewUrl}
-              alt={fileName ? `Vista previa de ${fileName}` : 'Vista previa de factura'}
+              alt={fileName ? `Vista previa de ${fileName}` : 'Vista previa de imagen adjunta'}
               className="mx-auto max-h-56 w-full object-contain"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
-              {fileName || 'Foto de factura adjunta'}
+              {fileName || 'Imagen adjunta'}
             </span>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => cameraInputRef.current?.click()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#c7d8ca] bg-background px-3 py-1.5 text-xs font-semibold transition hover:bg-muted dark:border-[#34453a]"
+              >
+                <Camera className="size-3.5" aria-hidden />
+                Tomar otra
+              </button>
               <button
                 type="button"
                 disabled={processing}
@@ -218,20 +227,27 @@ export function ReceiptPhotoModal({
   onClose: () => void
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const [zoom, setZoom] = useState(1)
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (!receipt || !dialog) return
+    setZoom(1)
     dialog.showModal()
     return () => dialog.close()
   }, [receipt])
 
   if (!receipt) return null
 
+  const heading = receipt.heading || 'Foto adjunta'
+  const downloadName = receipt.fileName?.trim() || 'imagen.jpg'
+  const zoomOut = () => setZoom((z) => Math.max(1, Math.round((z - 0.5) * 10) / 10))
+  const zoomIn = () => setZoom((z) => Math.min(3, Math.round((z + 0.5) * 10) / 10))
+
   return (
     <dialog
       ref={dialogRef}
-      aria-label={`Factura de ${receipt.title}`}
+      aria-label={`${heading}: ${receipt.title}`}
       onCancel={(e) => {
         e.preventDefault()
         onClose()
@@ -239,15 +255,53 @@ export function ReceiptPhotoModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
-      className="m-auto w-[calc(100%-1.5rem)] max-w-2xl bg-transparent p-0 text-foreground backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+      className="m-auto w-[calc(100%-1.5rem)] max-w-3xl bg-transparent p-0 text-foreground backdrop:bg-black/70 backdrop:backdrop-blur-sm"
     >
       <div className="overflow-hidden rounded-2xl border border-border bg-background shadow-2xl">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h3 className="truncate text-base font-bold">{receipt.heading || 'Foto de factura'}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-base font-bold">{heading}</h3>
             <p className="truncate text-xs text-muted-foreground">{receipt.title}</p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center rounded-lg border border-border bg-muted/30 p-0.5">
+              <button
+                type="button"
+                disabled={zoom <= 1}
+                onClick={zoomOut}
+                aria-label="Alejar imagen"
+                title="Alejar"
+                className="rounded-md p-1.5 text-foreground transition hover:bg-muted disabled:opacity-40"
+              >
+                <ZoomOut className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                title="Restablecer zoom"
+                className="min-w-12 px-1.5 text-center text-xs font-semibold tabular-nums hover:underline"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={zoom >= 3}
+                onClick={zoomIn}
+                aria-label="Acercar imagen"
+                title="Acercar"
+                className="rounded-md p-1.5 text-foreground transition hover:bg-muted disabled:opacity-40"
+              >
+                <ZoomIn className="size-4" aria-hidden />
+              </button>
+            </div>
+            <a
+              href={receipt.url}
+              download={downloadName}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+            >
+              <Download className="size-3.5" aria-hidden />
+              Descargar
+            </a>
             <a
               href={receipt.url}
               target="_blank"
@@ -259,7 +313,7 @@ export function ReceiptPhotoModal({
             </a>
             <button
               type="button"
-              aria-label="Cerrar vista de factura"
+              aria-label="Cerrar visor de imagen"
               onClick={onClose}
               className="rounded-lg p-2 text-muted-foreground hover:bg-muted"
             >
@@ -271,8 +325,13 @@ export function ReceiptPhotoModal({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={receipt.url}
-            alt={`Factura de ${receipt.title}`}
-            className="mx-auto max-h-[68vh] w-auto rounded-lg object-contain"
+            alt={`${heading} — ${receipt.title}`}
+            onClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
+            title={zoom > 1 ? 'Clic para ajustar a la pantalla' : 'Clic para acercar (200%)'}
+            style={zoom > 1 ? { width: `${zoom * 100}%`, maxWidth: 'none' } : undefined}
+            className={`mx-auto rounded-lg object-contain transition-[width] duration-150 ${
+              zoom > 1 ? 'cursor-zoom-out' : 'max-h-[68vh] w-auto cursor-zoom-in'
+            }`}
           />
         </div>
       </div>

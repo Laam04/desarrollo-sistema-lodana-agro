@@ -5,6 +5,12 @@ import { isRecord, ProductionError, productionError, readBody, requireProfile } 
 import { historyQuery } from '@/lib/production-history'
 import { marketDay } from '@/lib/market-data'
 import { cleanName, normalizeCatalogName, parsePositiveDecimal } from '@/lib/production-validation'
+import {
+  createDiscrepancyReport,
+  ensureDispatchReportForShipment,
+  serializeShipmentReport,
+  shipmentReportSelect,
+} from '@/lib/shipment-reports'
 import { receivableStatuses } from '@/lib/shipment-status'
 import { retireIfExpired } from '@/lib/trash'
 
@@ -162,15 +168,29 @@ export async function GET(request: Request) {
     const shipmentId = params.get('shipmentId')
     const view = params.get('view')
     if (shipmentId) {
+      await ensureDispatchReportForShipment(shipmentId)
       const shipment = await prisma.shipment.findFirst({
         where: { id: shipmentId, deletedAt: null },
-        include: { ...receptionShipmentInclude, receptions: receptionLogInclude },
+        include: {
+          ...receptionShipmentInclude,
+          receptions: receptionLogInclude,
+          reports: {
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: shipmentReportSelect,
+          },
+        },
       })
       if (!shipment) throw new ProductionError('Envío no encontrado.', 404)
-      return NextResponse.json({ ...withReceivedTotals(shipment), receptions: shipment.receptions })
+      return NextResponse.json({
+        ...withReceivedTotals(shipment),
+        receptions: shipment.receptions,
+        reports: shipment.reports.map(serializeShipmentReport),
+      })
     }
-    const { take, skip, date, search, result } = historyQuery(request, 100)
+    const { take, skip, date, search, normalizedSearch, normalizedTerm, result } = historyQuery(request, 100)
     const historical = view === 'history'
+    const receiptDigits = normalizedTerm.match(/^(?:rec-?)?0*(\d{1,9})$/)
+    const receiptNum = receiptDigits ? Number(receiptDigits[1]) : null
     const rows = await prisma.shipment.findMany({
       where: {
         deletedAt: null,
@@ -178,7 +198,26 @@ export async function GET(request: Request) {
         ...(historical ? { receptions: { some: { deletedAt: null } } } : { status: { in: receivableStatuses } }),
         OR: search ? [
           { code: search },
-          ...(view ? [{ items: { some: { deletedAt: null, crop: { name: search } } } }] : []),
+          ...(receiptNum ? [{ receptions: { some: { deletedAt: null, receiptNumber: receiptNum } } }] : []),
+          ...(view
+            ? [
+                {
+                  items: {
+                    some: {
+                      deletedAt: null,
+                      OR: [
+                        { crop: { name: search } },
+                        ...(normalizedSearch ? [{ crop: { normalizedName: normalizedSearch } }] : []),
+                        { variety: { name: search } },
+                        ...(normalizedSearch ? [{ variety: { normalizedName: normalizedSearch } }] : []),
+                        { productionArea: { name: search } },
+                        ...(normalizedSearch ? [{ productionArea: { normalizedName: normalizedSearch } }] : []),
+                      ],
+                    },
+                  },
+                },
+              ]
+            : []),
         ] : undefined,
       },
       include: receptionShipmentInclude,
@@ -195,9 +234,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await requireProfile(['reception', 'admin'])
-    const body = await readBody(request)
+    const body = await readBody(request, 2 * 1024 * 1024)
     const { shipmentId, requestId } = body
     const closesWithDifferences = body.closesWithDifferences === true
+    const sendDiscrepancyReport = body.sendDiscrepancyReport === true
+    const discrepancyReason = typeof body.discrepancyReason === 'string' ? cleanName(body.discrepancyReason).slice(0, 200) || null : null
+    const discrepancyImage = typeof body.discrepancyImage === 'string' ? body.discrepancyImage : null
+    const discrepancyImageName = typeof body.discrepancyImageName === 'string' ? body.discrepancyImageName : null
     if (typeof shipmentId !== 'string' || !shipmentId ||
       typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId) ||
       !Array.isArray(body.items) || body.items.length > 100 ||
@@ -335,7 +378,10 @@ export async function POST(request: Request) {
               targetUnit = matched
             }
             if (!targetUnit) throw new ProductionError('Selecciona o escribe una unidad de venta activa y válida.')
-            if (targetUnit.id !== shipItem.unitId || item.saleQuantity !== item.receivedQuantity) {
+            if (targetUnit.id === shipItem.unitId && item.saleQuantity !== item.receivedQuantity) {
+              throw new ProductionError(`Para cambiar la presentación de ${shipItem.crop.name}, elige una unidad distinta a «${shipItem.unit.name}».`)
+            }
+            if (targetUnit.id !== shipItem.unitId) {
               resolvedSaleUnitId = targetUnit.id
               resolvedSaleQty = new Prisma.Decimal(item.saleQuantity)
               resolvedSaleUnitCost =
@@ -385,10 +431,36 @@ export async function POST(request: Request) {
             beforeJson: { status: shipment.status }, afterJson: { status, receptionId: reception.id },
           },
         })
-        return { created: true, reception, shipment: withReceivedTotals(updated) }
+        const discrepancyReport =
+          !allReceived && sendDiscrepancyReport
+            ? await createDiscrepancyReport(tx, {
+                shipmentId,
+                receptionId: reception.id,
+                receiptNumber: reception.receiptNumber,
+                closedWithDifferences: effectiveClosesWithDifferences,
+                reason: discrepancyReason,
+                notes,
+                evidenceImage: discrepancyImage,
+                evidenceImageName: discrepancyImageName,
+                actor,
+              })
+            : null
+        return {
+          created: true,
+          reception,
+          shipment: withReceivedTotals(updated),
+          discrepancyReport: discrepancyReport ? serializeShipmentReport(discrepancyReport) : null,
+        }
       })
 
-      return NextResponse.json({ reception: result.reception, shipment: result.shipment }, { status: result.created ? 201 : 200 })
+      return NextResponse.json(
+        {
+          reception: result.reception,
+          shipment: result.shipment,
+          discrepancyReport: 'discrepancyReport' in result ? result.discrepancyReport : null,
+        },
+        { status: result.created ? 201 : 200 },
+      )
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const [existing, shipment] = await Promise.all([

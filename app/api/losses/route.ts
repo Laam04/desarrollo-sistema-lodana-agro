@@ -1,25 +1,49 @@
+import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
 import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
 import { historyQuery } from '@/lib/production-history'
-import { activeHarvest, activeLoss } from '@/lib/production-stock'
+import { activeHarvest, activeLoss, committedStock } from '@/lib/production-stock'
 import { lossDraft, lossSelect, saveLoss, serializeLoss } from '@/lib/harvest-loss'
 import { moveToTrash } from '@/lib/trash'
 
 export async function GET(request: Request) {
   try {
     await requireProfile(['production', 'admin'])
-    const { cropId, date, search, take, skip, result } = historyQuery(request, 100)
+    const { cropId, date, search, normalizedSearch, take, skip, result } = historyQuery(request, 100)
     const rows = await prisma.loss.findMany({
       where: {
         ...activeLoss, date, harvest: { ...activeHarvest, cropId },
-        OR: search ? [{ notes: search }, { reason: { name: search } }, { harvest: { crop: { name: search } } }] : undefined,
+        OR: search ? [
+          { notes: search },
+          { reason: { name: search } },
+          ...(normalizedSearch ? [{ reason: { normalizedName: normalizedSearch } }] : []),
+          { harvest: { crop: { name: search } } },
+          ...(normalizedSearch ? [{ harvest: { crop: { normalizedName: normalizedSearch } } }] : []),
+          { harvest: { variety: { name: search } } },
+          ...(normalizedSearch ? [{ harvest: { variety: { normalizedName: normalizedSearch } } }] : []),
+          { harvest: { productionArea: { name: search } } },
+          ...(normalizedSearch ? [{ harvest: { productionArea: { normalizedName: normalizedSearch } } }] : []),
+        ] : undefined,
       },
       select: lossSelect,
       orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take, skip,
     })
-    return NextResponse.json(result(rows.map(serializeLoss)))
+    const harvestIds = [...new Set(rows.map((r) => r.harvestId))]
+    const committed = harvestIds.length ? await committedStock(prisma, harvestIds) : new Map<string, Prisma.Decimal>()
+    const enriched = rows.map((row) => {
+      const serialized = serializeLoss(row)
+      const availableQuantity = Prisma.Decimal.max(
+        0,
+        row.harvest.quantity.minus(committed.get(row.harvestId) ?? 0),
+      )
+      return {
+        ...serialized,
+        harvest: { ...serialized.harvest, availableQuantity },
+      }
+    })
+    return NextResponse.json(result(enriched))
   } catch (error) {
     return productionError(error, 'No se pudieron consultar las mermas.')
   }

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
 import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
-import { historyQuery } from '@/lib/production-history'
+import { historyQuery, sqlFlexibleMatch } from '@/lib/production-history'
 import { endOfDay } from '@/lib/production-stock'
 import { parseDate, parsePositiveDecimal } from '@/lib/production-validation'
 import { farmSupplier, marketDay, marketWeek, markupPercent, receiptCode, sheetColumns } from '@/lib/market-data'
@@ -44,6 +44,7 @@ function productData(row: Product) {
     shipmentCode: row.reception.shipment.code,
     cropId: row.shipmentItem.cropId,
     crop: row.shipmentItem.crop.name,
+    varietyId: row.shipmentItem.varietyId,
     variety: row.shipmentItem.variety?.name ?? null,
     area: row.shipmentItem.productionArea?.name ?? null,
     unitId: unit.id,
@@ -63,7 +64,7 @@ function saleData(row: Sale) {
 }
 
 async function stock(request: Request, date: Date, params: URLSearchParams) {
-  const { take, skip, likePattern, result } = historyQuery(request, 50)
+  const { take, skip, searchTokens, result } = historyQuery(request, 50)
   const excludeId = params.get('excludeSaleId')
   const itemId = params.get('itemId')
   const nextDay = new Date(date)
@@ -78,16 +79,19 @@ async function stock(request: Request, date: Date, params: URLSearchParams) {
       JOIN "Shipment" sh ON sh.id = r."shipmentId"
       JOIN "ShipmentItem" si ON si.id = ri."shipmentItemId"
       JOIN "Crop" c ON c.id = si."cropId"
+      LEFT JOIN "Variety" v ON v.id = si."varietyId"
+      LEFT JOIN "ProductionArea" area ON area.id = si."productionAreaId"
+      JOIN "Unit" u ON u.id = COALESCE(ri."saleUnitId", si."unitId")
       ${marketStockMovements(excludeId)}
       WHERE ri."deletedAt" IS NULL AND r."deletedAt" IS NULL AND r."receivedAt" < ${nextDay}
         AND sh."deletedAt" IS NULL AND sh.status <> 'CANCELLED' AND si."deletedAt" IS NULL
         AND ${marketStockBalance} > 0
         ${itemId ? Prisma.sql`AND ri.id = ${itemId}` : Prisma.empty}
-        ${likePattern ? Prisma.sql`AND (
-          c.name ILIKE ${likePattern} ESCAPE CHR(92) OR sh.code ILIKE ${likePattern} ESCAPE CHR(92) OR
-          ('REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0')) ILIKE ${likePattern} ESCAPE CHR(92)
-        )` : Prisma.empty}
-      ORDER BY r."receivedAt" DESC, ri."createdAt" DESC, ri.id ASC
+        ${sqlFlexibleMatch(
+          Prisma.sql`concat_ws(' ', c.name, c."normalizedName", v.name, v."normalizedName", area.name, area."normalizedName", u.name, sh.code, 'REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0'))`,
+          searchTokens,
+        )}
+      ORDER BY r."receivedAt" ASC, ri."createdAt" ASC, ri.id ASC
       LIMIT ${take} OFFSET ${skip ?? 0}
     `
     const products = await tx.receptionItem.findMany({

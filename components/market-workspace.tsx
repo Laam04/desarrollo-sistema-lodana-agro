@@ -7,6 +7,7 @@ import { AgroWorkspace } from '@/components/agro-workspace'
 import { MarketInventory } from '@/components/market-inventory'
 import { MarketReceptions } from '@/components/market-receptions'
 import { MarketSales } from '@/components/market-sales'
+import { MarketStockAlertBell } from '@/components/market-stock-alerts'
 import { MarketSummary } from '@/components/market-summary'
 
 const sections = [
@@ -70,6 +71,7 @@ export function MarketWorkspace() {
       sections={sections}
       renderSection={renderSection}
       hideHero={currentId === 'resumen'}
+      headerExtra={<MarketStockAlertBell />}
       mobileDock={mobileDock}
     />
   )

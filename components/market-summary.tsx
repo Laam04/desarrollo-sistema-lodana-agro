@@ -4,10 +4,11 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { CalendarDays, ChevronRight, ClipboardCheck, History, Package, ShoppingBasket } from 'lucide-react'
 import useSWR from 'swr'
-import { marketDay, marketWeek, units, usd, type MarketSalesSummary, type MarketShipment, type PageResult } from '@/lib/market-data'
+import { marketDay, marketWeek, units, usd, type MarketSalesSummary, type MarketShipment, type MarketStockAlertsResponse, type PageResult } from '@/lib/market-data'
 import { formatDate, productionFetch } from '@/lib/production-client'
 import { addDays } from '@/lib/report-periods'
 import { MarketError, marketUi } from '@/components/market-ui'
+import { marketAlertsApi } from '@/components/market-stock-alerts'
 import { AnalysisNote } from '@/components/analysis-note'
 
 export function MarketSummary() {
@@ -20,7 +21,12 @@ export function MarketSummary() {
     '/api/receptions?' + new URLSearchParams({ view: 'pending', page: '1' }),
     productionFetch,
   )
+  const { data: stockAlerts } = useSWR<MarketStockAlertsResponse>(marketAlertsApi, productionFetch, {
+    keepPreviousData: true,
+  })
   const pendingCount = pendingReceptions?.rows.length ?? 0
+  const lowStockCount = stockAlerts?.config.enabled ? stockAlerts.lowStockCount : 0
+  const criticalStockCount = stockAlerts?.config.enabled ? stockAlerts.criticalCount : 0
   const receipts = data?.comparison.receipts ?? []
   const received = receipts.find((row) => row.unitId === receiptUnit) ?? receipts[0]
 
@@ -74,7 +80,20 @@ export function MarketSummary() {
             <Package className="size-6" aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-bold leading-tight">Ver inventario</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-bold leading-tight">Ver inventario</h2>
+              {lowStockCount > 0 && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    criticalStockCount > 0
+                      ? 'bg-red-100 text-red-900 dark:bg-red-900/50 dark:text-red-200'
+                      : 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200'
+                  }`}
+                >
+                  {lowStockCount} stock bajo
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-sm text-muted-foreground">Consulta el stock y ajusta los lotes.</p>
           </div>
           <ChevronRight className="size-5 shrink-0 text-muted-foreground/70 transition group-hover:translate-x-0.5 group-hover:text-[#2c6048]" aria-hidden />

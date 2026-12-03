@@ -4,6 +4,7 @@ import { ProductionError, isRecord } from '@/lib/production-api'
 import { cleanName, parseDate, parsePositiveDecimal } from '@/lib/production-validation'
 import { committedStock, endOfDay, shipmentStock } from '@/lib/production-stock'
 import { cleanReceiptImageName, defaultReceiptFileName, parseReceiptImageDataUrl } from '@/lib/receipt-image'
+import { shipmentReportCode, upsertDispatchReport } from '@/lib/shipment-reports'
 import { editableShipmentStatuses } from '@/lib/shipment-status'
 
 export const shipmentInclude = {
@@ -16,6 +17,18 @@ export const shipmentInclude = {
     },
   },
   receptions: { where: { deletedAt: null }, include: { items: { where: { deletedAt: null } } } },
+  reports: {
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: {
+      id: true,
+      reportNumber: true,
+      kind: true,
+      title: true,
+      summary: true,
+      acknowledgedAt: true,
+      createdAt: true,
+    },
+  },
 } satisfies Prisma.ShipmentInclude
 
 export const shipmentSelect = {
@@ -33,10 +46,43 @@ export const shipmentSelect = {
   ...shipmentInclude,
 } satisfies Prisma.ShipmentSelect
 
-export function serializeShipment<T extends { id: string; noteImageName: string | null; updatedAt: Date }>(row: T) {
+export function serializeShipment<
+  T extends {
+    id: string
+    noteImageName: string | null
+    updatedAt: Date
+    reports?: {
+      id: string
+      reportNumber: number
+      kind: string
+      title: string
+      summary: string | null
+      acknowledgedAt: Date | null
+      createdAt: Date
+    }[]
+  },
+>(row: T) {
   const hasNoteImage = Boolean(row.noteImageName)
+  const reports = (row.reports ?? []).map((r) => ({
+    id: r.id,
+    reportNumber: r.reportNumber,
+    reportCode: shipmentReportCode(r.kind, r.reportNumber),
+    kind: r.kind,
+    title: r.title,
+    summary: r.summary,
+    acknowledgedAt: r.acknowledgedAt ? r.acknowledgedAt.toISOString() : null,
+    createdAt: r.createdAt.toISOString(),
+    pdfUrl: `/api/shipment-reports/${r.id}/export`,
+  }))
+  const dispatchReport = reports.find((r) => r.kind === 'DISPATCH') ?? null
+  const discrepancyReports = reports.filter((r) => r.kind === 'DISCREPANCY')
+  const unreadDiscrepancyCount = discrepancyReports.filter((r) => !r.acknowledgedAt).length
   return {
     ...row,
+    reports,
+    dispatchReport,
+    discrepancyReports,
+    unreadDiscrepancyCount,
     hasNoteImage,
     noteImageUrl: hasNoteImage ? `/api/shipments/${row.id}/photo?v=${row.updatedAt.getTime()}` : null,
   }
@@ -265,6 +311,8 @@ export async function saveShipment(
     })
   }
 
+  const savedBeforeReport = await findShipment(tx, shipment.id)
+  await upsertDispatchReport(tx, savedBeforeReport, actor ?? 'production')
   const result = await findShipment(tx, shipment.id)
   await tx.auditLog.create({
     data: {

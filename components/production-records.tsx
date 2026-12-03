@@ -3,8 +3,10 @@
 import useSWR from "swr";
 import { CostCategoryField } from "@/components/cost-category-field";
 import { ReceiptPhotoField, ReceiptPhotoModal } from "@/components/receipt-photo-field";
+import { LodanaDiscrepancyInbox, ShipmentReportModal } from "@/components/shipment-report-modal";
 import { createRequestId, formatDate, invalidateProduction, productionFetch, today } from "@/lib/production-client";
 import { cents as parseCents, receiptCode } from "@/lib/market-data";
+import type { ShipmentReportSummaryDto } from "@/lib/shipment-report-types";
 import { editableShipmentStatuses, shipmentStatusLabels } from "@/lib/shipment-status";
 import {
   useDeferredValue,
@@ -20,6 +22,8 @@ import {
   Ban,
   CalendarDays,
   CheckCircle2,
+  Download,
+  FileText,
   Image as ImageIcon,
   Info,
   Inbox,
@@ -137,6 +141,10 @@ type HistoryRow = {
   noteImageUrl?: string | null;
   items?: ShipmentProduct[];
   receptions?: { receiptNumber?: number; items: { shipmentItemId: string; receivedQuantity: Quantity }[] }[];
+  reports?: ShipmentReportSummaryDto[];
+  dispatchReport?: ShipmentReportSummaryDto | null;
+  discrepancyReports?: ShipmentReportSummaryDto[];
+  unreadDiscrepancyCount?: number;
 };
 
 type HistoryPage = { rows: HistoryRow[]; hasNext: boolean };
@@ -566,6 +574,14 @@ export function ProductionRecords({ active }: { active: string }) {
   const [lossPhotoDataUrl, setLossPhotoDataUrl] = useState<string | null>(null);
   const [lossPhotoName, setLossPhotoName] = useState<string | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<{ url: string; title: string; fileName?: string | null; heading?: string } | null>(null);
+  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null);
+  const [lastDispatchReport, setLastDispatchReport] = useState<{
+    shipmentId: string;
+    shipmentCode: string;
+    reportId: string | null;
+    reportCode: string | null;
+    pdfUrl: string | null;
+  } | null>(null);
 
   const [message, setMessage] = useState<Message | null>(null);
   const [saving, setSaving] = useState(false);
@@ -904,7 +920,11 @@ export function ProductionRecords({ active }: { active: string }) {
         shipmentReplayRef.current = { draft: snapshot, id: createRequestId() };
       }
 
-      const data = await productionFetch<{ code: string }>(
+      const data = await productionFetch<{
+        id?: string;
+        code: string;
+        dispatchReport?: ShipmentReportSummaryDto | null;
+      }>(
         wasEditing ? `/api/shipments/${editingShipmentId}` : "/api/shipments",
         {
           method: wasEditing ? "PATCH" : "POST",
@@ -918,13 +938,23 @@ export function ProductionRecords({ active }: { active: string }) {
       );
 
       shipmentReplayRef.current = null;
+      if (data.id) {
+        setLastDispatchReport({
+          shipmentId: data.id,
+          shipmentCode: data.code || "Envío",
+          reportId: data.dispatchReport?.id ?? null,
+          reportCode: data.dispatchReport?.reportCode ?? null,
+          pdfUrl: data.dispatchReport?.pdfUrl ?? null,
+        });
+      }
+      void invalidateProduction('/api/shipment-reports');
       setConfirmOpen(false);
       resetShipmentForm();
       setMessage({
         kind: "success",
         text: wasEditing
-          ? "Envío actualizado correctamente."
-          : `Envío ${data.code || ""} registrado correctamente.`,
+          ? "Envío actualizado y su informe de despacho fue regenerado."
+          : `Envío ${data.code || ""} registrado con informe de despacho para Agro Market.`,
       });
 
       if (!wasEditing && page > 1) setPage(1);
@@ -1221,6 +1251,61 @@ export function ProductionRecords({ active }: { active: string }) {
   return (
     <div className="mt-7 grid items-start gap-5 xl:grid-cols-[minmax(340px,0.85fr)_minmax(0,1.15fr)]">
       <Toast message={message} onClose={() => setMessage(null)} />
+
+      {isShipments && (
+        <div className="grid gap-3 xl:col-span-2">
+          <LodanaDiscrepancyInbox
+            onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
+          />
+          {lastDispatchReport && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-900 dark:bg-emerald-950/30"
+            >
+              <div className="flex items-start gap-2.5">
+                <FileText className="mt-0.5 size-5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden />
+                <div>
+                  <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-100">
+                    Informe de despacho generado · {lastDispatchReport.reportCode ?? lastDispatchReport.shipmentCode}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Disponible tanto en Lodana como en Agro Market para el envío {lastDispatchReport.shipmentCode}.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReportModal({
+                      shipmentId: lastDispatchReport.shipmentId,
+                      reportId: lastDispatchReport.reportId,
+                    })
+                  }
+                  className={btnSmall}
+                >
+                  <FileText className="size-3.5" aria-hidden />
+                  Ver informe
+                </button>
+                {lastDispatchReport.pdfUrl && (
+                  <a href={lastDispatchReport.pdfUrl} download className={btnSmall}>
+                    <Download className="size-3.5" aria-hidden />
+                    PDF
+                  </a>
+                )}
+                <button
+                  type="button"
+                  aria-label="Ocultar aviso de informe"
+                  onClick={() => setLastDispatchReport(null)}
+                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {isHarvests && !isDirectLosses && (
         <div
@@ -2178,6 +2263,18 @@ export function ProductionRecords({ active }: { active: string }) {
                   }
                   onDelete={!isShipments ? () => setRecordToDelete(row) : undefined}
                   onLogLoss={isHarvests && !isLosses ? () => logLossFor(row) : undefined}
+                  onViewReport={
+                    isShipments
+                      ? () =>
+                          setReportModal({
+                            shipmentId: row.id,
+                            reportId:
+                              row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
+                              row.dispatchReport?.id ??
+                              null,
+                          })
+                      : undefined
+                  }
                   onViewReceipt={
                     isCosts && row.hasReceiptImage && row.receiptImageUrl
                       ? () =>
@@ -2239,6 +2336,12 @@ export function ProductionRecords({ active }: { active: string }) {
       {/* ─────────── Confirmaciones ─────────── */}
 
       <ReceiptPhotoModal receipt={viewingReceipt} onClose={() => setViewingReceipt(null)} />
+      <ShipmentReportModal
+        shipmentId={reportModal?.shipmentId ?? null}
+        initialReportId={reportModal?.reportId}
+        canAcknowledge
+        onClose={() => setReportModal(null)}
+      />
 
       {/* Guardar cosecha / merma / costo */}
       <ConfirmDialog
@@ -2538,6 +2641,7 @@ function HistoryCard({
   onCancel,
   onLogLoss,
   onViewReceipt,
+  onViewReport,
 }: {
   row: HistoryRow;
   active: string;
@@ -2547,6 +2651,7 @@ function HistoryCard({
   onCancel?: () => void;
   onLogLoss?: () => void;
   onViewReceipt?: () => void;
+  onViewReport?: () => void;
 }) {
   const actions = (onEdit || onDelete || onLogLoss || onViewReceipt) && (
     <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-3">
@@ -2801,8 +2906,29 @@ function HistoryCard({
           </p>
         )}
 
-        {(onViewReceipt || (canModify && (onEdit || onCancel))) && (
+        {(row.discrepancyReports?.length ?? 0) > 0 && (
+          <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+            {(row.unreadDiscrepancyCount ?? 0) > 0
+              ? `Agro Market envió ${row.unreadDiscrepancyCount} informe(s) de entrega incompleta sin revisar.`
+              : `Informe de entrega incompleta recibido de Agro Market (${row.discrepancyReports?.length}).`}
+          </p>
+        )}
+
+        {(onViewReport || onViewReceipt || (canModify && (onEdit || onCancel))) && (
           <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-3">
+            {onViewReport && (
+              <button type="button" onClick={onViewReport} className={btnSmall}>
+                <FileText className="size-3.5" />
+                {(row.discrepancyReports?.length ?? 0) > 0 ? "Ver informes" : "Ver informe"}
+              </button>
+            )}
+            {row.dispatchReport?.pdfUrl && (
+              <a href={row.dispatchReport.pdfUrl} download className={btnSmall}>
+                <Download className="size-3.5" />
+                PDF
+              </a>
+            )}
             {onViewReceipt && (
               <button type="button" onClick={onViewReceipt} className={btnSmall}>
                 <ImageIcon className="size-3.5" />

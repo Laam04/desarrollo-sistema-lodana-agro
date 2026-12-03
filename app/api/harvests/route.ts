@@ -21,20 +21,31 @@ type Harvest = Prisma.HarvestGetPayload<{ include: typeof harvestInclude }>
 export async function GET(request: Request) {
   try {
     await requireProfile(['production', 'admin'])
-    const { cropId, date, search, take, skip, result } = historyQuery(request, 200)
+    const { cropId, date, search, normalizedSearch, take, skip, result } = historyQuery(request, 200)
     const rows = await prisma.harvest.findMany({
       where: {
         ...activeHarvest, cropId, date,
         OR: search ? [
-          { crop: { name: search } }, { unit: { name: search } }, { variety: { name: search } },
-          { productionArea: { name: search } }, { notes: search },
+          { crop: { name: search } },
+          ...(normalizedSearch ? [{ crop: { normalizedName: normalizedSearch } }] : []),
+          { unit: { name: search } },
+          { variety: { name: search } },
+          ...(normalizedSearch ? [{ variety: { normalizedName: normalizedSearch } }] : []),
+          { productionArea: { name: search } },
+          ...(normalizedSearch ? [{ productionArea: { normalizedName: normalizedSearch } }] : []),
+          { notes: search },
         ] : undefined,
       },
       include: harvestInclude,
       orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take, skip,
     })
-    return NextResponse.json(result(rows))
+    const committed = await committedStock(prisma, rows.map((row) => row.id))
+    const enriched = rows.map((row) => ({
+      ...row,
+      availableQuantity: Prisma.Decimal.max(0, row.quantity.minus(committed.get(row.id) ?? 0)),
+    }))
+    return NextResponse.json(result(enriched))
   } catch (error) {
     return productionError(error, 'No se pudieron consultar las cosechas.')
   }

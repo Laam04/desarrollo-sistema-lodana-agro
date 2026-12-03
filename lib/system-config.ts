@@ -19,6 +19,19 @@ export type ReportingConfig = {
   timezone: 'America/Guayaquil'
 }
 
+export type SeenStockAlertEntry = {
+  seenAt: string
+  seenBy: string
+  seenAvailable: number
+}
+
+export type MarketStockAlertConfig = {
+  enabled: boolean
+  defaultThreshold: number
+  overrides: Record<string, number>
+  seenAlerts: Record<string, SeenStockAlertEntry>
+}
+
 export type SystemConfigBundle = {
   institution: InstitutionConfig
   reporting: ReportingConfig
@@ -39,6 +52,27 @@ export const defaultReportingConfig: ReportingConfig = {
   maxBackfillMonths: 6,
   includeEmptyAutoPeriods: false,
   timezone: 'America/Guayaquil',
+}
+
+export const defaultMarketStockAlertConfig: MarketStockAlertConfig = {
+  enabled: true,
+  defaultThreshold: 5,
+  overrides: {},
+  seenAlerts: {},
+}
+
+export function stockGroupKey(cropId: string, varietyId: string | null | undefined, unitId: string): string {
+  return `${cropId}:${varietyId ?? ''}:${unitId}`
+}
+
+export function thresholdForStockGroup(config: MarketStockAlertConfig, key: string): {
+  threshold: number
+  isCustom: boolean
+} {
+  if (Object.hasOwn(config.overrides, key)) {
+    return { threshold: config.overrides[key], isCustom: true }
+  }
+  return { threshold: config.defaultThreshold, isCustom: false }
 }
 
 function cleanText(value: unknown, fallback: string, maxLen = 140): string {
@@ -103,6 +137,166 @@ export async function getInstitutionConfig(): Promise<InstitutionConfig> {
 export async function getReportingConfig(): Promise<ReportingConfig> {
   const row = await prisma.systemSetting.findUnique({ where: { key: 'reporting' } })
   return parseReporting(row?.value)
+}
+
+function parseMarketStockAlerts(raw: unknown): MarketStockAlertConfig {
+  if (!isRecord(raw)) return { ...defaultMarketStockAlertConfig, overrides: {}, seenAlerts: {} }
+  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : defaultMarketStockAlertConfig.enabled
+  const defaultThreshold =
+    typeof raw.defaultThreshold === 'number' &&
+    Number.isFinite(raw.defaultThreshold) &&
+    raw.defaultThreshold >= 0 &&
+    raw.defaultThreshold <= 100000
+      ? Math.round(raw.defaultThreshold * 100) / 100
+      : defaultMarketStockAlertConfig.defaultThreshold
+  const overrides: Record<string, number> = {}
+  if (isRecord(raw.overrides)) {
+    for (const [k, v] of Object.entries(raw.overrides)) {
+      if (k.length <= 160 && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000) {
+        overrides[k] = Math.round(v * 100) / 100
+      }
+    }
+  }
+  const seenAlerts: Record<string, SeenStockAlertEntry> = {}
+  if (isRecord(raw.seenAlerts)) {
+    for (const [k, v] of Object.entries(raw.seenAlerts)) {
+      if (
+        k.length <= 160 &&
+        isRecord(v) &&
+        typeof v.seenAt === 'string' &&
+        typeof v.seenBy === 'string' &&
+        typeof v.seenAvailable === 'number' &&
+        Number.isFinite(v.seenAvailable)
+      ) {
+        seenAlerts[k] = {
+          seenAt: v.seenAt,
+          seenBy: v.seenBy,
+          seenAvailable: Math.round(v.seenAvailable * 100) / 100,
+        }
+      }
+    }
+  }
+  return { enabled, defaultThreshold, overrides, seenAlerts }
+}
+
+export async function getMarketStockAlertConfig(): Promise<MarketStockAlertConfig> {
+  const row = await prisma.systemSetting.findUnique({ where: { key: 'market_stock_alerts' } })
+  return parseMarketStockAlerts(row?.value)
+}
+
+export async function saveMarketStockAlertConfig(
+  patch: {
+    enabled?: unknown
+    defaultThreshold?: unknown
+    groupKey?: unknown
+    groupThreshold?: unknown
+    action?: unknown
+    available?: unknown
+    items?: unknown
+  },
+  actor: Profile,
+): Promise<MarketStockAlertConfig> {
+  const current = await getMarketStockAlertConfig()
+  const next: MarketStockAlertConfig = {
+    enabled: current.enabled,
+    defaultThreshold: current.defaultThreshold,
+    overrides: { ...current.overrides },
+    seenAlerts: { ...current.seenAlerts },
+  }
+
+  const nowIso = new Date().toISOString()
+
+  if (patch.action === 'mark_seen') {
+    if (typeof patch.groupKey !== 'string' || !/^[^:\s]+:[^:\s]*:[^:\s]+$/.test(patch.groupKey) || patch.groupKey.length > 160) {
+      throw new ProductionError('Clave de producto no válida para marcar como vista.')
+    }
+    const avail = Number(patch.available)
+    if (!Number.isFinite(avail) || avail < 0) {
+      throw new ProductionError('Saldo no válido para marcar la alerta como vista.')
+    }
+    next.seenAlerts[patch.groupKey] = {
+      seenAt: nowIso,
+      seenBy: actor,
+      seenAvailable: Math.round(avail * 100) / 100,
+    }
+  } else if (patch.action === 'mark_unseen') {
+    if (typeof patch.groupKey === 'string') {
+      delete next.seenAlerts[patch.groupKey]
+    }
+  } else if (patch.action === 'mark_all_seen') {
+    if (!Array.isArray(patch.items)) {
+      throw new ProductionError('Indica las alertas a marcar como vistas.')
+    }
+    for (const entry of patch.items.slice(0, 200)) {
+      if (
+        isRecord(entry) &&
+        typeof entry.groupKey === 'string' &&
+        /^[^:\s]+:[^:\s]*:[^:\s]+$/.test(entry.groupKey) &&
+        entry.groupKey.length <= 160
+      ) {
+        const avail = Number(entry.available)
+        if (Number.isFinite(avail) && avail >= 0) {
+          next.seenAlerts[entry.groupKey] = {
+            seenAt: nowIso,
+            seenBy: actor,
+            seenAvailable: Math.round(avail * 100) / 100,
+          }
+        }
+      }
+    }
+  } else {
+    if (patch.enabled !== undefined) {
+      if (typeof patch.enabled !== 'boolean') {
+        throw new ProductionError('El estado de las alertas de stock debe ser verdadero o falso.')
+      }
+      next.enabled = patch.enabled
+    }
+
+    if (patch.defaultThreshold !== undefined) {
+      const val = Number(patch.defaultThreshold)
+      if (!Number.isFinite(val) || val < 0 || val > 100000) {
+        throw new ProductionError('El mínimo general de alerta debe ser un número entre 0 y 100.000.')
+      }
+      next.defaultThreshold = Math.round(val * 100) / 100
+    }
+
+    if (patch.groupKey !== undefined) {
+      if (typeof patch.groupKey !== 'string' || !/^[^:\s]+:[^:\s]*:[^:\s]+$/.test(patch.groupKey) || patch.groupKey.length > 160) {
+        throw new ProductionError('Clave de producto no válida para configurar la alerta.')
+      }
+      if (patch.groupThreshold === null || patch.groupThreshold === '') {
+        delete next.overrides[patch.groupKey]
+      } else {
+        const val = Number(patch.groupThreshold)
+        if (!Number.isFinite(val) || val < 0 || val > 100000) {
+          throw new ProductionError('El mínimo de alerta del producto debe ser un número entre 0 y 100.000.')
+        }
+        next.overrides[patch.groupKey] = Math.round(val * 100) / 100
+      }
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.systemSetting.upsert({
+      where: { key: 'market_stock_alerts' },
+      create: { key: 'market_stock_alerts', value: next, updatedBy: actor },
+      update: { value: next, updatedBy: actor },
+    })
+    if (!patch.action) {
+      await tx.auditLog.create({
+        data: {
+          entity: 'SystemSetting',
+          entityId: 'market_stock_alerts',
+          action: 'UPDATE',
+          actor,
+          beforeJson: current,
+          afterJson: next,
+        },
+      })
+    }
+  })
+
+  return next
 }
 
 export async function saveSystemConfig(

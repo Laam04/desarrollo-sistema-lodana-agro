@@ -250,6 +250,7 @@ model Shipment {
 
   items      ShipmentItem[]
   receptions Reception[]
+  reports    ShipmentReport[]
 
   @@index([date])
   @@index([status])
@@ -307,8 +308,9 @@ model Reception {
   createdAt  DateTime  @default(now())
   deletedAt  DateTime?
 
-  shipment Shipment        @relation(fields: [shipmentId], references: [id])
+  shipment Shipment         @relation(fields: [shipmentId], references: [id])
   items    ReceptionItem[]
+  reports  ShipmentReport[]
 
   @@index([shipmentId, receivedAt])
   @@index([receivedAt])
@@ -402,6 +404,32 @@ model MarketStockAdjustment {
   receptionItem ReceptionItem @relation(fields: [receptionItemId], references: [id])
 
   @@index([receptionItemId, createdAt])
+}
+
+model ShipmentReport {
+  id                String    @id @default(cuid())
+  reportNumber      Int       @unique @default(autoincrement())
+  shipmentId        String
+  receptionId       String?
+  kind              String    // 'DISPATCH' | 'DISCREPANCY'
+  title             String
+  summary           String?
+  notes             String?
+  evidenceImage     String?
+  evidenceImageName String?
+  payloadJson       Json
+  createdBy         String
+  acknowledgedAt    DateTime? @db.Timestamptz(3)
+  acknowledgedBy    String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  shipment  Shipment   @relation(fields: [shipmentId], references: [id])
+  reception Reception? @relation(fields: [receptionId], references: [id])
+
+  @@index([shipmentId, kind, createdAt])
+  @@index([kind, acknowledgedAt, createdAt])
+  @@index([receptionId])
 }
 
 model AuditLog {

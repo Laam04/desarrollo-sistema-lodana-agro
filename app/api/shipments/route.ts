@@ -8,13 +8,27 @@ import { matchesShipmentDraft, saveShipment, serializeShipment, shipmentDraft, s
 export async function GET(request: Request) {
   try {
     await requireProfile(['production', 'admin'])
-    const { date, search, skip, take, result } = historyQuery(request, 100)
+    const { date, search, normalizedSearch, skip, take, result } = historyQuery(request, 100)
     const rows = await prisma.shipment.findMany({
       where: {
         deletedAt: null, date,
         OR: search ? [
           { code: search }, { notes: search },
-          { items: { some: { deletedAt: null, OR: [{ crop: { name: search } }, { variety: { name: search } }, { productionArea: { name: search } }] } } },
+          {
+            items: {
+              some: {
+                deletedAt: null,
+                OR: [
+                  { crop: { name: search } },
+                  ...(normalizedSearch ? [{ crop: { normalizedName: normalizedSearch } }] : []),
+                  { variety: { name: search } },
+                  ...(normalizedSearch ? [{ variety: { normalizedName: normalizedSearch } }] : []),
+                  { productionArea: { name: search } },
+                  ...(normalizedSearch ? [{ productionArea: { normalizedName: normalizedSearch } }] : []),
+                ],
+              },
+            },
+          },
         ] : undefined,
       },
       select: shipmentSelect,

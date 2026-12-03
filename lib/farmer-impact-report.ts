@@ -177,9 +177,26 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
         include: {
           receptionItem: {
             select: {
+              receivedQuantity: true,
               saleUnitId: true,
               saleQuantity: true,
               convertedFromQty: true,
+              parentItem: {
+                select: {
+                  receivedQuantity: true,
+                  saleUnitId: true,
+                  saleQuantity: true,
+                  convertedFromQty: true,
+                  parentItem: {
+                    select: {
+                      receivedQuantity: true,
+                      saleUnitId: true,
+                      saleQuantity: true,
+                      convertedFromQty: true,
+                    },
+                  },
+                },
+              },
               shipmentItem: {
                 select: {
                   crop: { select: { name: true } },
@@ -265,15 +282,35 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
     const ri = s.receptionItem
     const baseUnit = ri.shipmentItem.unit.name
     let farmUnitQty = s.quantity.toNumber()
-    if (ri.saleUnitId) {
-      const saleQty = ri.saleQuantity ? ri.saleQuantity.toNumber() : 0
-      const convFrom = ri.convertedFromQty ? ri.convertedFromQty.toNumber() : 0
-      if (saleQty > 0 && convFrom > 0) {
-        farmUnitQty = round2(farmUnitQty * (convFrom / saleQty))
-      } else {
-        continue
-      }
+    let validConversion = true
+
+    // Soporta conversión al recibir (receivedQuantity -> saleQuantity) y conversiones encadenadas (parentItem)
+    type DecLike = { toNumber(): number }
+    type ConvNode = {
+      receivedQuantity: DecLike
+      saleUnitId: string | null
+      saleQuantity: DecLike | null
+      convertedFromQty: DecLike | null
+      parentItem?: ConvNode | null
     }
+    let node: ConvNode | null | undefined = ri
+    let depth = 0
+    while (node && node.saleUnitId && depth < 5) {
+      const saleQty = node.saleQuantity ? node.saleQuantity.toNumber() : 0
+      const fromQty = node.convertedFromQty
+        ? node.convertedFromQty.toNumber()
+        : node.receivedQuantity.toNumber()
+      if (saleQty > 0 && fromQty > 0) {
+        farmUnitQty = farmUnitQty * (fromQty / saleQty)
+      } else {
+        validConversion = false
+        break
+      }
+      node = node.parentItem
+      depth += 1
+    }
+    if (!validConversion) continue
+    farmUnitQty = round2(farmUnitQty)
     marketRotations.push({
       crop: ri.shipmentItem.crop.name,
       unit: baseUnit,

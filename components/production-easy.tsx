@@ -23,7 +23,9 @@ import {
   ChevronRight,
   ClipboardList,
   DollarSign,
+  Download,
   FileBarChart2,
+  FileText,
   Image as ImageIcon,
   Inbox,
   Loader2,
@@ -55,7 +57,9 @@ import {
 } from '@/lib/market-data'
 import { editableShipmentStatuses, shipmentStatusLabels } from '@/lib/shipment-status'
 import { ReceiptPhotoField, ReceiptPhotoModal } from '@/components/receipt-photo-field'
+import { LodanaDiscrepancyInbox, ShipmentReportModal } from '@/components/shipment-report-modal'
 import { triggerBrandTransition } from '@/components/route-transition-overlay'
+import type { ShipmentReportSummaryDto } from '@/lib/shipment-report-types'
 
 /* ───────────────────────── Tipos ───────────────────────── */
 
@@ -137,6 +141,7 @@ type HistoryRow = {
   productionArea?: { name: string } | null
   unit?: Unit
   quantity?: Quantity
+  availableQuantity?: Quantity
   estimatedUnitPrice?: Quantity | null
   losses?: LossDetails[]
   harvest?: HistoryRow
@@ -164,6 +169,10 @@ type HistoryRow = {
     receiptNumber?: number
     items: { shipmentItemId: string; receivedQuantity: Quantity }[]
   }[]
+  reports?: ShipmentReportSummaryDto[]
+  dispatchReport?: ShipmentReportSummaryDto | null
+  discrepancyReports?: ShipmentReportSummaryDto[]
+  unreadDiscrepancyCount?: number
 }
 
 type HistoryPage = { rows: HistoryRow[]; hasNext: boolean }
@@ -232,6 +241,11 @@ function formatLongSpanishDate(iso: string): string {
 
 function formatAmount(value: unknown) {
   return currency.format(Number(value ?? 0))
+}
+
+function formatShortQty(value: number) {
+  const rounded = Math.round(value * 100) / 100
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2)
 }
 
 function readableDate(iso: string) {
@@ -784,6 +798,7 @@ function NaturalConfirmModal({
 export function ProductionEasyHome() {
   const todayStr = today()
   const todayPretty = longDateFmt.format(new Date(`${todayStr}T00:00:00Z`))
+  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
 
   const { data: todayHarvests } = useSWR<HistoryPage>(
     `/api/harvests?${new URLSearchParams({ page: '1', from: todayStr, to: todayStr })}`,
@@ -898,6 +913,11 @@ export function ProductionEasyHome() {
         </div>
       </section>
 
+      <LodanaDiscrepancyInbox
+        compact
+        onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
+      />
+
       {/* 4 acciones diarias esenciales visibles de inmediato */}
       <section aria-label="Acciones diarias" className="grid gap-3 sm:grid-cols-2 sm:gap-4">
         {mainActions.map((item) => {
@@ -962,6 +982,12 @@ export function ProductionEasyHome() {
           })}
         </div>
       </section>
+      <ShipmentReportModal
+        shipmentId={reportModal?.shipmentId ?? null}
+        initialReportId={reportModal?.reportId}
+        canAcknowledge
+        onClose={() => setReportModal(null)}
+      />
     </div>
   )
 }
@@ -1046,6 +1072,14 @@ export function ProductionEasySection({
     title: string
     fileName?: string | null
     heading?: string
+  } | null>(null)
+  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
+  const [lastDispatchReport, setLastDispatchReport] = useState<{
+    shipmentId: string
+    shipmentCode: string
+    reportId: string | null
+    reportCode: string | null
+    pdfUrl: string | null
   } | null>(null)
 
   useEffect(() => {
@@ -1416,16 +1450,18 @@ export function ProductionEasySection({
 
   /* ---------- Envíos helpers ---------- */
 
-  function addStockToShipment(item: Availability) {
+  function toggleStockInShipment(item: Availability) {
     const key = stockKey(item.cropId, item.varietyId, item.productionAreaId, item.unitId)
     setShipmentLines((prev) => {
-      if (
-        prev.some(
+      const exists = prev.some(
+        (line) =>
+          stockKey(line.cropId, line.varietyId, line.productionAreaId, line.unitId) === key,
+      )
+      if (exists) {
+        return prev.filter(
           (line) =>
-            stockKey(line.cropId, line.varietyId, line.productionAreaId, line.unitId) === key,
+            stockKey(line.cropId, line.varietyId, line.productionAreaId, line.unitId) !== key,
         )
-      ) {
-        return prev
       }
       return [
         ...prev,
@@ -1444,6 +1480,11 @@ export function ProductionEasySection({
         },
       ]
     })
+  }
+
+  function clearAllShipmentLines() {
+    setShipmentLines([])
+    setNotice({ kind: 'success', text: 'Se quitaron todos los productos del envío.' })
   }
 
   function addAllAvailableToShipment() {
@@ -1671,7 +1712,11 @@ export function ProductionEasySection({
         if (!wasEditing && shipmentReplayRef.current?.draft !== snapshot) {
           shipmentReplayRef.current = { draft: snapshot, id: createRequestId() }
         }
-        const saved = await productionFetch<{ code?: string }>(
+        const saved = await productionFetch<{
+          id?: string
+          code?: string
+          dispatchReport?: ShipmentReportSummaryDto | null
+        }>(
           wasEditing ? `/api/shipments/${editingShipmentId}` : '/api/shipments',
           {
             method: wasEditing ? 'PATCH' : 'POST',
@@ -1684,11 +1729,21 @@ export function ProductionEasySection({
           },
         )
         shipmentReplayRef.current = null
+        if (saved.id) {
+          setLastDispatchReport({
+            shipmentId: saved.id,
+            shipmentCode: saved.code ?? 'Envío',
+            reportId: saved.dispatchReport?.id ?? null,
+            reportCode: saved.dispatchReport?.reportCode ?? null,
+            pdfUrl: saved.dispatchReport?.pdfUrl ?? null,
+          })
+        }
+        void invalidateProduction('/api/shipment-reports')
         setNotice({
           kind: 'success',
           text: wasEditing
-            ? 'Envío actualizado correctamente.'
-            : `Envío ${saved.code ?? ''} registrado. Agro Market ya puede recibirlo.`,
+            ? `Envío ${saved.code ?? ''} actualizado y su informe de despacho fue regenerado.`
+            : `Envío ${saved.code ?? ''} registrado con informe de despacho. Agro Market ya puede verlo y recibirlo.`,
         })
       } else {
         const payload: Record<string, unknown> = {
@@ -1826,6 +1881,60 @@ export function ProductionEasySection({
   return (
     <div className="mx-auto grid max-w-4xl gap-5">
       <EasyToast notice={notice} onClose={() => setNotice(null)} />
+
+      {section === 'envios' && (
+        <LodanaDiscrepancyInbox
+          onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
+        />
+      )}
+
+      {section === 'envios' && lastDispatchReport && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#b7d3bc] bg-[#f1f8f3] p-4 shadow-sm dark:border-[#2d4537] dark:bg-[#142019]"
+        >
+          <div className="flex items-start gap-2.5">
+            <FileText className="mt-0.5 size-5 shrink-0 text-[#2c6048] dark:text-[#a8d5b3]" aria-hidden />
+            <div>
+              <p className="text-sm font-bold text-[#1f4834] dark:text-[#d5f0dc]">
+                Informe de despacho generado · {lastDispatchReport.reportCode ?? lastDispatchReport.shipmentCode}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Agro Market también puede consultar este informe del envío {lastDispatchReport.shipmentCode}.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setReportModal({
+                  shipmentId: lastDispatchReport.shipmentId,
+                  reportId: lastDispatchReport.reportId,
+                })
+              }
+              className={ui.btnSmall}
+            >
+              <FileText className="size-4" aria-hidden />
+              Ver informe
+            </button>
+            {lastDispatchReport.pdfUrl && (
+              <a href={lastDispatchReport.pdfUrl} download className={ui.btnSmall}>
+                <Download className="size-4" aria-hidden />
+                Descargar PDF
+              </a>
+            )}
+            <button
+              type="button"
+              aria-label="Ocultar aviso de informe"
+              onClick={() => setLastDispatchReport(null)}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Selector Registrar / Historial */}
       <div className="flex flex-wrap items-center justify-end gap-3">
@@ -2407,39 +2516,103 @@ export function ProductionEasySection({
                 <div className={ui.stepBox}>
                   <StepHeading
                     number={4}
-                    title="¿Se descuenta de lo que ya cosechaste?"
-                    hint="Elige si esto reduce el producto disponible para enviar a Agro Market."
+                    title="¿Cuándo ocurrió esta pérdida?"
+                    hint="Esto define si debemos restar esta cantidad de tu cosecha disponible."
                   />
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setAffectsHarvest('true')}
-                      className={`rounded-2xl border-2 p-4 text-left transition ${
-                        affectsHarvest === 'true'
-                          ? 'border-[#2c6048] bg-[#e4f0e7] dark:bg-[#234634]'
-                          : 'border-[#c7d8ca] bg-white hover:border-[#2c6048] dark:border-[#34453a] dark:bg-[#18211c]'
-                      }`}
-                    >
-                      <p className="text-base font-bold">Sí, se dañó parte de lo cosechado</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Se resta de lo que tienes listo para enviar a Agro Market.
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAffectsHarvest('false')}
-                      className={`rounded-2xl border-2 p-4 text-left transition ${
-                        affectsHarvest === 'false'
-                          ? 'border-[#2c6048] bg-[#e4f0e7] dark:bg-[#234634]'
-                          : 'border-[#c7d8ca] bg-white hover:border-[#2c6048] dark:border-[#34453a] dark:bg-[#18211c]'
-                      }`}
-                    >
-                      <p className="text-base font-bold">No, se perdió antes de guardar</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Solo queda anotado como pérdida; no cambia tu producto disponible.
-                      </p>
-                    </button>
-                  </div>
+                  {(() => {
+                    const liveHarvest = selectedHarvest
+                      ? (harvestChoices?.rows ?? []).find((r) => r.id === selectedHarvest.id) ??
+                        selectedHarvest
+                      : null
+                    const baseAvailable = liveHarvest
+                      ? liveHarvest.availableQuantity !== undefined
+                        ? Number(liveHarvest.availableQuantity)
+                        : Math.max(
+                            0,
+                            Number(liveHarvest.quantity ?? 0) -
+                              (liveHarvest.losses ?? [])
+                                .filter((loss) => loss.affectsHarvest === true)
+                                .reduce((sum, loss) => sum + Number(loss.quantity ?? 0), 0),
+                          )
+                      : null
+                    const restoredFromEditing =
+                      editingRecord &&
+                      editingRecord.affectsHarvest === true &&
+                      liveHarvest &&
+                      (editingRecord.harvestId ?? editingRecord.harvest?.id) === liveHarvest.id
+                        ? Number(editingRecord.quantity ?? 0)
+                        : 0
+                    const harvestCap = Number(liveHarvest?.quantity ?? Number.POSITIVE_INFINITY)
+                    const availableBefore =
+                      baseAvailable !== null && Number.isFinite(baseAvailable)
+                        ? Math.min(
+                            Number.isFinite(harvestCap) ? harvestCap : Number.POSITIVE_INFINITY,
+                            Math.max(0, Math.round((baseAvailable + restoredFromEditing) * 100) / 100),
+                          )
+                        : null
+                    const parsedLossQty = Number(lossQuantity.replace(',', '.'))
+                    const hasLossQty = Number.isFinite(parsedLossQty) && parsedLossQty > 0
+                    const exceedsAvailable =
+                      availableBefore !== null && hasLossQty && parsedLossQty > availableBefore + 0.0001
+                    const availableAfter =
+                      availableBefore !== null && hasLossQty
+                        ? Math.max(0, Math.round((availableBefore - parsedLossQty) * 100) / 100)
+                        : null
+                    const unitLabel = liveHarvest?.unit?.name ? ` ${liveHarvest.unit.name}` : ''
+
+                    return (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setAffectsHarvest('true')}
+                          className={`rounded-2xl border-2 p-4 text-left transition ${
+                            affectsHarvest === 'true'
+                              ? 'border-[#2c6048] bg-[#e4f0e7] dark:bg-[#234634]'
+                              : 'border-[#c7d8ca] bg-white hover:border-[#2c6048] dark:border-[#34453a] dark:bg-[#18211c]'
+                          }`}
+                        >
+                          <p className="text-base font-bold">Después de cosechar y contar</p>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            Se dañó producto ya registrado. Se resta de lo disponible para enviar.
+                          </p>
+                          {availableBefore !== null && (
+                            <p
+                              className={`mt-2.5 inline-flex flex-wrap items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                exceedsAvailable
+                                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                                  : 'bg-[#d4e8d9] text-[#1f4834] dark:bg-[#1b3628] dark:text-[#b7e4c2]'
+                              }`}
+                            >
+                              {exceedsAvailable
+                                ? `Supera el disponible actual (${formatShortQty(availableBefore)}${unitLabel})`
+                                : availableAfter !== null
+                                  ? `Disponible: ${formatShortQty(availableBefore)} → ${formatShortQty(availableAfter)}${unitLabel}`
+                                  : `Disponible actual: ${formatShortQty(availableBefore)}${unitLabel} (se restará)`}
+                            </p>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAffectsHarvest('false')}
+                          className={`rounded-2xl border-2 p-4 text-left transition ${
+                            affectsHarvest === 'false'
+                              ? 'border-[#2c6048] bg-[#e4f0e7] dark:bg-[#234634]'
+                              : 'border-[#c7d8ca] bg-white hover:border-[#2c6048] dark:border-[#34453a] dark:bg-[#18211c]'
+                          }`}
+                        >
+                          <p className="text-base font-bold">En campo, antes de contar</p>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            No entró en la cosecha registrada. Solo se anota la pérdida, sin restar disponible.
+                          </p>
+                          {availableBefore !== null && (
+                            <p className="mt-2.5 inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted/70 px-2.5 py-1 text-xs font-bold text-foreground/85 dark:bg-white/10">
+                              {`Disponible sigue en ${formatShortQty(availableBefore)}${unitLabel}`}
+                            </p>
+                          )}
+                        </button>
+                      </div>
+                    )
+                  })()}
                 </div>
 
                 {(() => {
@@ -2527,21 +2700,54 @@ export function ProductionEasySection({
                     <StepHeading
                       number={2}
                       title="Producto listo para enviar"
-                      hint="Toca «+ Agregar» en los productos que vas a mandar hoy."
+                      hint="Toca «+ Agregar» para incluir o «✓ Agregado» para quitar de este envío."
                     />
-                    <button
-                      type="button"
-                      disabled={
-                        availabilityLoading ||
-                        Boolean(availabilityError) ||
-                        availableStock.length === 0
-                      }
-                      onClick={addAllAvailableToShipment}
-                      className={ui.btnPrimary}
-                    >
-                      <Plus className="size-5" />
-                      Enviar todo lo disponible
-                    </button>
+                    {(() => {
+                      const selectableStock = availableStock.slice(0, 100)
+                      const allAvailableAdded =
+                        selectableStock.length > 0 &&
+                        selectableStock.every((item) => {
+                          const key = stockKey(
+                            item.cropId,
+                            item.varietyId,
+                            item.productionAreaId,
+                            item.unitId,
+                          )
+                          return shipmentLines.some(
+                            (l) =>
+                              stockKey(l.cropId, l.varietyId, l.productionAreaId, l.unitId) === key,
+                          )
+                        })
+                      return (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!allAvailableAdded && (
+                            <button
+                              type="button"
+                              disabled={
+                                availabilityLoading ||
+                                Boolean(availabilityError) ||
+                                availableStock.length === 0
+                              }
+                              onClick={addAllAvailableToShipment}
+                              className={ui.btnPrimary}
+                            >
+                              <Plus className="size-5" />
+                              Enviar todo lo disponible
+                            </button>
+                          )}
+                          {shipmentLines.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={clearAllShipmentLines}
+                              className={`${ui.btnOutline} border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40`}
+                            >
+                              <X className="size-5" />
+                              Quitar todo
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {availabilityError ? (
@@ -2587,12 +2793,13 @@ export function ProductionEasySection({
                             </div>
                             <button
                               type="button"
-                              disabled={added}
-                              onClick={() => addStockToShipment(item)}
+                              aria-pressed={added}
+                              title={added ? 'Toca para quitar de este envío' : 'Agregar a este envío'}
+                              onClick={() => toggleStockInShipment(item)}
                               className={
                                 added
-                                  ? 'inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-emerald-100 px-4 py-2 text-sm font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
-                                  : 'inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#2c6048] px-4 py-2 text-sm font-bold text-white hover:bg-[#234d39]'
+                                  ? 'inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-emerald-100 px-4 py-2 text-sm font-bold text-emerald-800 transition hover:bg-red-100 hover:text-red-700 dark:bg-emerald-900/40 dark:text-emerald-200 dark:hover:bg-red-950/50 dark:hover:text-red-200'
+                                  : 'inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#2c6048] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#234d39]'
                               }
                             >
                               {added ? (
@@ -2636,7 +2843,7 @@ export function ProductionEasySection({
                           <div
                             key={line.uid}
                             className={`grid gap-3 rounded-2xl border-2 bg-white p-4 dark:bg-[#18211c] ${
-                              err?.type === 'exceeds'
+                              err.type !== null
                                 ? 'border-red-400 dark:border-red-700'
                                 : 'border-[#c7d8ca] dark:border-[#34453a]'
                             }`}
@@ -2712,28 +2919,56 @@ export function ProductionEasySection({
                             {err.type === 'exceeds' && (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">
                                 <span>
-                                  Solo tienes{' '}
-                                  <strong>
-                                    {err.avail.toFixed(2)} {line.unitName}
-                                  </strong>{' '}
-                                  disponibles.
+                                  {err.avail > 0 ? (
+                                    <>
+                                      Solo tienes{' '}
+                                      <strong>
+                                        {err.avail.toFixed(2)} {line.unitName}
+                                      </strong>{' '}
+                                      disponibles.
+                                    </>
+                                  ) : (
+                                    <>No hay stock disponible de este producto en la fecha elegida.</>
+                                  )}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setShipmentLines((prev) =>
-                                      prev.map((item, i) =>
-                                        i === index
-                                          ? { ...item, quantity: String(err.avail) }
-                                          : item,
-                                      ),
-                                    )
-                                  }
-                                  className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700"
-                                >
-                                  Usar máximo ({err.avail.toFixed(2)})
-                                </button>
+                                {err.avail > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShipmentLines((prev) =>
+                                        prev.map((item, i) =>
+                                          i === index
+                                            ? { ...item, quantity: String(err.avail) }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700"
+                                  >
+                                    Usar máximo ({err.avail.toFixed(2)})
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShipmentLines((prev) => prev.filter((_, i) => i !== index))
+                                    }
+                                    className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700"
+                                  >
+                                    Quitar producto
+                                  </button>
+                                )}
                               </div>
+                            )}
+                            {err.type === 'price' && (
+                              <p className="rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800 dark:bg-red-950/40 dark:text-red-200">
+                                Indica un precio unitario estimado mayor a cero para enviar este producto.
+                              </p>
+                            )}
+                            {err.type === 'qty' && (
+                              <p className="rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800 dark:bg-red-950/40 dark:text-red-200">
+                                Indica una cantidad positiva para este producto.
+                              </p>
                             )}
 
                             <div className="flex items-center justify-between border-t border-border/60 pt-2 text-sm">
@@ -3227,6 +3462,11 @@ export function ProductionEasySection({
             )}
 
             {/* Botón principal de guardar */}
+            {section === 'envios' && !shipmentValidation.canSubmit && shipmentLines.length > 0 && (
+              <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100">
+                Revisa los productos marcados en rojo (cantidad disponible y precio unitario) antes de confirmar el envío.
+              </p>
+            )}
             <button
               type="submit"
               disabled={saving || (section === 'envios' && !shipmentValidation.canSubmit)}
@@ -3432,7 +3672,59 @@ export function ProductionEasySection({
                       </p>
                     )}
 
+                    {section === 'envios' && (row.discrepancyReports?.length ?? 0) > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <TriangleAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+                          {(row.unreadDiscrepancyCount ?? 0) > 0
+                            ? `Agro Market envió ${row.unreadDiscrepancyCount} informe(s) de entrega incompleta sin revisar`
+                            : `Informe de entrega incompleta recibido de Agro Market (${row.discrepancyReports?.length})`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportModal({
+                              shipmentId: row.id,
+                              reportId:
+                                row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
+                                row.discrepancyReports?.[0]?.id ??
+                                null,
+                            })
+                          }
+                          className="font-bold underline"
+                        >
+                          Revisar informe
+                        </button>
+                      </div>
+                    )}
+
                     <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/60 pt-3">
+                      {section === 'envios' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReportModal({
+                                shipmentId: row.id,
+                                reportId:
+                                  row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
+                                  row.dispatchReport?.id ??
+                                  null,
+                              })
+                            }
+                            className={ui.btnSmall}
+                          >
+                            <FileText className="size-4" aria-hidden />
+                            {(row.discrepancyReports?.length ?? 0) > 0 ? 'Ver informes' : 'Ver informe'}
+                          </button>
+                          {row.dispatchReport?.pdfUrl && (
+                            <a href={row.dispatchReport.pdfUrl} download className={ui.btnSmall}>
+                              <Download className="size-4" aria-hidden />
+                              PDF
+                            </a>
+                          )}
+                        </>
+                      )}
                       {section === 'mermas' && row.hasEvidenceImage && row.evidenceImageUrl && (
                         <button
                           type="button"
@@ -3654,6 +3946,12 @@ export function ProductionEasySection({
       </NaturalConfirmModal>
 
       <ReceiptPhotoModal receipt={viewingReceipt} onClose={() => setViewingReceipt(null)} />
+      <ShipmentReportModal
+        shipmentId={reportModal?.shipmentId ?? null}
+        initialReportId={reportModal?.reportId}
+        canAcknowledge
+        onClose={() => setReportModal(null)}
+      />
 
       {/* Confirmación de borrado (con tranquilidad de papelera) */}
       <NaturalConfirmModal

@@ -2,10 +2,12 @@ import { Prisma, type MarketStockAdjustment } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import type { MarketInventoryLot, MarketStockGroup } from '@/lib/market-data'
 import { activeMarketLot, marketLotBalance, marketStockBalance, marketStockMovements } from '@/lib/market-stock'
+import { decorateStockGroup, getMarketStockAlerts } from '@/lib/market-stock-alerts'
 import { prisma, runSerializable } from '@/lib/prisma'
 import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
-import { historyQuery } from '@/lib/production-history'
+import { historyQuery, sqlFlexibleMatch } from '@/lib/production-history'
 import { cleanName } from '@/lib/production-validation'
+import { getMarketStockAlertConfig, saveMarketStockAlertConfig } from '@/lib/system-config'
 
 const inventoryLots = Prisma.sql`
   FROM "ReceptionItem" ri
@@ -25,9 +27,14 @@ export async function GET(request: Request) {
   try {
     await requireProfile(['reception', 'admin'])
     const params = new URL(request.url).searchParams
-    const { take, skip, likePattern, result } = historyQuery(request, 25)
+    const { take, skip, searchTokens, result } = historyQuery(request, 25)
     const view = params.get('view')
     const now = new Date()
+
+    if (view === 'alerts') {
+      const summary = await getMarketStockAlerts(now)
+      return NextResponse.json(summary)
+    }
 
     if (view === 'adjustments') {
       const receptionItemId = params.get('itemId')
@@ -49,7 +56,8 @@ export async function GET(request: Request) {
       })[]>`
         SELECT ri.id, r."receiptNumber", r."receivedAt", sh.code AS "shipmentCode", area.name AS area,
           ${marketStockBalance} AS available,
-          (SELECT COUNT(*)::int FROM "MarketStockAdjustment" a WHERE a."receptionItemId" = ri.id) AS "adjustmentCount"
+          (SELECT COUNT(*)::int FROM "MarketStockAdjustment" a WHERE a."receptionItemId" = ri.id) AS "adjustmentCount",
+          (conversions.converted > 0) AS "isConvertedParent"
         ${inventoryLots}
         LEFT JOIN "ProductionArea" area ON area.id = si."productionAreaId"
         ${marketStockMovements()}
@@ -63,24 +71,55 @@ export async function GET(request: Request) {
     }
 
     const status = params.get('status')
+    const config = await getMarketStockAlertConfig()
     const available = Prisma.sql`SUM(GREATEST(${marketStockBalance}, 0))`
-    const rows = await prisma.$queryRaw<(Omit<MarketStockGroup, 'available'> & { available: Prisma.Decimal })[]>`
+
+    if (status === 'low') {
+      const allAvailable = await prisma.$queryRaw<(Omit<MarketStockGroup, 'available'> & { available: Prisma.Decimal })[]>`
+        SELECT c.id AS "cropId", c.name AS crop, v.id AS "varietyId", v.name AS variety, u.id AS "unitId", u.name AS unit,
+          ${available} AS available
+        ${inventoryLots}
+        JOIN "Crop" c ON c.id = si."cropId"
+        LEFT JOIN "Variety" v ON v.id = si."varietyId"
+        JOIN "Unit" u ON u.id = COALESCE(ri."saleUnitId", si."unitId")
+        ${marketStockMovements()}
+        WHERE ${activeInventoryLots(now)}
+          ${sqlFlexibleMatch(
+            Prisma.sql`concat_ws(' ', c.name, c."normalizedName", v.name, v."normalizedName", u.name, sh.code, 'REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0'))`,
+            searchTokens,
+          )}
+        GROUP BY c.id, c.name, v.id, v.name, u.id, u.name
+        HAVING ${available} > 0
+        ORDER BY c.name, v.name, u.name, c.id, v.id, u.id
+      `
+      const lowRows = allAvailable
+        .map((row) => decorateStockGroup(row, config))
+        .filter((row) => row.isLowStock)
+      const offset = skip ?? 0
+      return NextResponse.json(result(lowRows.slice(offset, offset + take)))
+    }
+
+    const rows = await prisma.$queryRaw<(Omit<MarketStockGroup, 'available'> & { available: Prisma.Decimal; hasNegativeLot: boolean })[]>`
       SELECT c.id AS "cropId", c.name AS crop, v.id AS "varietyId", v.name AS variety, u.id AS "unitId", u.name AS unit,
-        ${available} AS available
+        ${available} AS available,
+        BOOL_OR(${marketStockBalance} < 0) AS "hasNegativeLot"
       ${inventoryLots}
       JOIN "Crop" c ON c.id = si."cropId"
       LEFT JOIN "Variety" v ON v.id = si."varietyId"
       JOIN "Unit" u ON u.id = COALESCE(ri."saleUnitId", si."unitId")
       ${marketStockMovements()}
       WHERE ${activeInventoryLots(now)}
-        ${likePattern ? Prisma.sql`AND concat_ws(' ', c.name, v.name, u.name) ILIKE ${likePattern} ESCAPE CHR(92)` : Prisma.empty}
+        ${sqlFlexibleMatch(
+          Prisma.sql`concat_ws(' ', c.name, c."normalizedName", v.name, v."normalizedName", u.name, sh.code, 'REC-' || LPAD(r."receiptNumber"::text, GREATEST(3, LENGTH(r."receiptNumber"::text)), '0'))`,
+          searchTokens,
+        )}
       GROUP BY c.id, c.name, v.id, v.name, u.id, u.name
       ${status === 'available' ? Prisma.sql`HAVING ${available} > 0` : Prisma.empty}
       ${status === 'empty' ? Prisma.sql`HAVING ${available} = 0` : Prisma.empty}
       ORDER BY c.name, v.name, u.name, c.id, v.id, u.id
       LIMIT ${take} OFFSET ${skip ?? 0}
     `
-    return NextResponse.json(result(rows))
+    return NextResponse.json(result(rows.map((row) => decorateStockGroup(row, config))))
   } catch (error) {
     return productionError(error, 'No se pudo consultar el inventario.')
   }
@@ -129,9 +168,18 @@ export async function POST(request: Request) {
             ...activeMarketLot, id: input.receptionItemId,
             reception: { ...activeMarketLot.reception, receivedAt: { lte: new Date() } },
           },
-          select: { reception: { select: { receiptNumber: true } } },
+          select: {
+            reception: { select: { receiptNumber: true } },
+            conversions: { where: { deletedAt: null }, select: { id: true }, take: 1 },
+          },
         })
         if (!lot) throw new ProductionError('El lote ya no está disponible.', 404)
+        if (lot.conversions.length > 0) {
+          throw new ProductionError(
+            'Este lote ya fue convertido a otra presentación. Ajusta el saldo directamente en el lote de la nueva presentación.',
+            409,
+          )
+        }
 
         const available = await marketLotBalance(tx, input.receptionItemId)
         if (!available.eq(input.quantityBefore)) {
@@ -162,5 +210,27 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     return productionError(error, 'No se pudo guardar el ajuste de inventario.')
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const actor = await requireProfile(['reception', 'admin'])
+    const body = await readBody(request, 8192)
+    const config = await saveMarketStockAlertConfig(
+      {
+        enabled: body.enabled,
+        defaultThreshold: body.defaultThreshold,
+        groupKey: body.groupKey,
+        groupThreshold: body.groupThreshold,
+        action: body.action,
+        available: body.available,
+        items: body.items,
+      },
+      actor,
+    )
+    return NextResponse.json(config)
+  } catch (error) {
+    return productionError(error, 'No se pudo actualizar la configuración de alertas de stock.')
   }
 }

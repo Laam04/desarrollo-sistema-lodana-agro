@@ -1,3 +1,5 @@
+import type { ShipmentReportDto } from '@/lib/shipment-report-types'
+
 export const farmSupplier = 'Finca Lodana'
 export const marketInventoryApi = '/api/market-inventory'
 
@@ -95,7 +97,10 @@ export type MarketReceipt = {
   }[]
 }
 
-export type MarketShipmentDetail = MarketShipment & { receptions: MarketReceipt[] }
+export type MarketShipmentDetail = MarketShipment & {
+  receptions: MarketReceipt[]
+  reports?: ShipmentReportDto[]
+}
 
 export type StockRow = {
   id: string
@@ -104,6 +109,7 @@ export type StockRow = {
   shipmentCode: string
   cropId?: string
   crop: string
+  varietyId?: string | null
   variety: string | null
   area: string | null
   unitId?: string
@@ -115,6 +121,8 @@ export type StockRow = {
   available: string
 }
 
+export type MarketStockSeverity = 'ok' | 'low' | 'critical' | 'empty'
+
 export type MarketStockGroup = {
   cropId: string
   crop: string
@@ -123,6 +131,42 @@ export type MarketStockGroup = {
   unitId: string
   unit: string
   available: string
+  threshold?: number
+  isCustomThreshold?: boolean
+  isLowStock?: boolean
+  severity?: MarketStockSeverity
+  hasNegativeLot?: boolean
+}
+
+export type MarketStockAlertItem = {
+  groupKey: string
+  cropId: string
+  crop: string
+  varietyId: string | null
+  variety: string | null
+  unitId: string
+  unit: string
+  available: string
+  threshold: number
+  isCustomThreshold: boolean
+  severity: 'low' | 'critical'
+  seen: boolean
+  seenAt: string | null
+  seenBy: string | null
+}
+
+export type MarketStockAlertsResponse = {
+  config: {
+    enabled: boolean
+    defaultThreshold: number
+    overrides: Record<string, number>
+  }
+  lowStockCount: number
+  unreadCount: number
+  criticalCount: number
+  unreadCriticalCount: number
+  outOfStockCount: number
+  alerts: MarketStockAlertItem[]
 }
 
 export type MarketInventoryLot = {
@@ -133,6 +177,7 @@ export type MarketInventoryLot = {
   area: string | null
   available: string
   adjustmentCount: number
+  isConvertedParent?: boolean
 }
 
 export type MarketInventoryAdjustment = {
