@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { ProductionError, productionError } from '@/lib/production-api'
+import { ProductionError, productionError, requireProfile } from '@/lib/production-api'
 import { committedStock, endOfDay, shipmentStock } from '@/lib/production-stock'
 import { parseDate } from '@/lib/production-validation'
 import { productKey } from '@/lib/shipments'
@@ -18,11 +18,12 @@ type Availability = {
   unitName: string
   available: Prisma.Decimal
   estimatedValue: Prisma.Decimal
-  missingPrice: boolean
+  pricedQty: Prisma.Decimal
 }
 
 export async function GET(request: Request) {
   try {
+    await requireProfile(['production', 'admin'])
     const params = new URL(request.url).searchParams
     const dateParam = params.get('asOf') ?? params.get('date')
     const date = parseDate(dateParam)
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
             unitName: harvest.unit.name,
             available: new Prisma.Decimal(0),
             estimatedValue: new Prisma.Decimal(0),
-            missingPrice: false,
+            pricedQty: new Prisma.Decimal(0),
           }
           grouped.set(key, stock)
         }
@@ -70,17 +71,16 @@ export async function GET(request: Request) {
           stock.available = stock.available.plus(available)
           if (harvest.estimatedUnitPrice?.gt(0)) {
             stock.estimatedValue = stock.estimatedValue.plus(available.mul(harvest.estimatedUnitPrice))
-          } else {
-            stock.missingPrice = true
+            stock.pricedQty = stock.pricedQty.plus(available)
           }
         }
       }
 
-      return [...grouped.values()].map(({ estimatedValue, missingPrice, available, ...product }) => ({
+      return [...grouped.values()].map(({ estimatedValue, pricedQty, available, ...product }) => ({
         ...product,
         available: available.toNumber(),
-        estimatedUnitPrice: !missingPrice && available.gt(0)
-          ? estimatedValue.div(available).toFixed(2)
+        estimatedUnitPrice: pricedQty.gt(0)
+          ? estimatedValue.div(pricedQty).toFixed(2)
           : null,
       }))
     }, { isolationLevel: 'RepeatableRead' })
