@@ -3,9 +3,9 @@
 import useSWR from "swr";
 import { CostCategoryField } from "@/components/cost-category-field";
 import { ReceiptPhotoField, ReceiptPhotoModal } from "@/components/receipt-photo-field";
-import { LodanaDiscrepancyInbox, ShipmentReportModal } from "@/components/shipment-report-modal";
+import { ShipmentReportModal } from "@/components/shipment-report-modal";
 import { createRequestId, formatDate, invalidateProduction, productionFetch, today } from "@/lib/production-client";
-import { cents as parseCents, receiptCode } from "@/lib/market-data";
+import { cents as parseCents, receiptCode } from "@/lib/production-format";
 import type { ShipmentReportSummaryDto } from "@/lib/shipment-report-types";
 import { editableShipmentStatuses, shipmentStatusLabels } from "@/lib/shipment-status";
 import {
@@ -143,8 +143,6 @@ type HistoryRow = {
   receptions?: { receiptNumber?: number; items: { shipmentItemId: string; receivedQuantity: Quantity }[] }[];
   reports?: ShipmentReportSummaryDto[];
   dispatchReport?: ShipmentReportSummaryDto | null;
-  discrepancyReports?: ShipmentReportSummaryDto[];
-  unreadDiscrepancyCount?: number;
 };
 
 type HistoryPage = { rows: HistoryRow[]; hasNext: boolean };
@@ -574,11 +572,11 @@ export function ProductionRecords({ active }: { active: string }) {
   const [lossPhotoDataUrl, setLossPhotoDataUrl] = useState<string | null>(null);
   const [lossPhotoName, setLossPhotoName] = useState<string | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<{ url: string; title: string; fileName?: string | null; heading?: string } | null>(null);
-  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null);
+  const [reportShipmentId, setReportShipmentId] = useState<string | null>(null);
   const [lastDispatchReport, setLastDispatchReport] = useState<{
     shipmentId: string;
     shipmentCode: string;
-    reportId: string | null;
+
     reportCode: string | null;
     pdfUrl: string | null;
   } | null>(null);
@@ -942,7 +940,7 @@ export function ProductionRecords({ active }: { active: string }) {
         setLastDispatchReport({
           shipmentId: data.id,
           shipmentCode: data.code || "Envío",
-          reportId: data.dispatchReport?.id ?? null,
+
           reportCode: data.dispatchReport?.reportCode ?? null,
           pdfUrl: data.dispatchReport?.pdfUrl ?? null,
         });
@@ -954,7 +952,7 @@ export function ProductionRecords({ active }: { active: string }) {
         kind: "success",
         text: wasEditing
           ? "Envío actualizado y su informe de despacho fue regenerado."
-          : `Envío ${data.code || ""} registrado con informe de despacho para Agro Market.`,
+          : `Envío ${data.code || ""} registrado con su informe de despacho.`,
       });
 
       if (!wasEditing && page > 1) setPage(1);
@@ -1254,9 +1252,6 @@ export function ProductionRecords({ active }: { active: string }) {
 
       {isShipments && (
         <div className="grid gap-3 xl:col-span-2">
-          <LodanaDiscrepancyInbox
-            onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
-          />
           {lastDispatchReport && (
             <div
               role="status"
@@ -1269,7 +1264,7 @@ export function ProductionRecords({ active }: { active: string }) {
                     Informe de despacho generado · {lastDispatchReport.reportCode ?? lastDispatchReport.shipmentCode}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Disponible tanto en Lodana como en Agro Market para el envío {lastDispatchReport.shipmentCode}.
+                    Disponible en el historial del envío {lastDispatchReport.shipmentCode}.
                   </p>
                 </div>
               </div>
@@ -1277,10 +1272,7 @@ export function ProductionRecords({ active }: { active: string }) {
                 <button
                   type="button"
                   onClick={() =>
-                    setReportModal({
-                      shipmentId: lastDispatchReport.shipmentId,
-                      reportId: lastDispatchReport.reportId,
-                    })
+                    setReportShipmentId(lastDispatchReport.shipmentId)
                   }
                   className={btnSmall}
                 >
@@ -2086,7 +2078,7 @@ export function ProductionRecords({ active }: { active: string }) {
                 </Field>
 
                 <div className="grid gap-1.5 text-sm font-medium">
-                  <span>Foto o imagen para Agro Market (opcional)</span>
+                  <span>Foto o imagen del despacho (opcional)</span>
                   <ReceiptPhotoField
                     compact
                     previewUrl={
@@ -2103,7 +2095,7 @@ export function ProductionRecords({ active }: { active: string }) {
                           ? null
                           : shipmentPhotoName
                     }
-                    helperText="Opcional: toma una foto con tu teléfono o sube una imagen de la carga o guía para Agro Market."
+                    helperText="Opcional: toma una foto con tu teléfono o sube una imagen de la carga o guía del despacho."
                     onChange={(next) => {
                       if (next) {
                         setShipmentPhotoAction("replace");
@@ -2266,13 +2258,7 @@ export function ProductionRecords({ active }: { active: string }) {
                   onViewReport={
                     isShipments
                       ? () =>
-                          setReportModal({
-                            shipmentId: row.id,
-                            reportId:
-                              row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
-                              row.dispatchReport?.id ??
-                              null,
-                          })
+                          setReportShipmentId(row.id)
                       : undefined
                   }
                   onViewReceipt={
@@ -2290,7 +2276,7 @@ export function ProductionRecords({ active }: { active: string }) {
                               url: row.noteImageUrl!,
                               title: `${row.code || "Envío"} · ${formatDate(row.date)}`,
                               fileName: row.noteImageName,
-                              heading: "Foto del envío para Agro Market",
+                              heading: "Foto del despacho",
                             })
                         : isLosses && row.hasEvidenceImage && row.evidenceImageUrl
                           ? () =>
@@ -2337,10 +2323,8 @@ export function ProductionRecords({ active }: { active: string }) {
 
       <ReceiptPhotoModal receipt={viewingReceipt} onClose={() => setViewingReceipt(null)} />
       <ShipmentReportModal
-        shipmentId={reportModal?.shipmentId ?? null}
-        initialReportId={reportModal?.reportId}
-        canAcknowledge
-        onClose={() => setReportModal(null)}
+        shipmentId={reportShipmentId}
+        onClose={() => setReportShipmentId(null)}
       />
 
       {/* Guardar cosecha / merma / costo */}
@@ -2879,7 +2863,7 @@ function HistoryCard({
               </p>
               {receptionsCount > 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Recibido {Number(receivedByItem.get(item.id) ?? 0).toFixed(2)} · {row.status === 'RECEIVED_WITH_DIFFERENCES' ? 'Diferencia' : 'Pendiente'} {Math.max(0, Number(item.quantity) - (receivedByItem.get(item.id) ?? 0)).toFixed(2)} {item.unit?.name}
+                  Recibido {Number(receivedByItem.get(item.id) ?? 0).toFixed(2)} {item.unit?.name}
                 </p>
               )}
             </div>
@@ -2894,7 +2878,7 @@ function HistoryCard({
         </div>
 
         {receptionsCount > 0 && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="mt-3 flex items-start gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             <Info className="mt-0.5 size-3.5 shrink-0" />
             {receptionsCount === 1 ? '1 recepción registrada' : `${receptionsCount} recepciones registradas`} en Agro Market{receipts.length ? ` · ${receipts.join(' · ')}` : ''}.
           </p>
@@ -2906,21 +2890,12 @@ function HistoryCard({
           </p>
         )}
 
-        {(row.discrepancyReports?.length ?? 0) > 0 && (
-          <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-            {(row.unreadDiscrepancyCount ?? 0) > 0
-              ? `Agro Market envió ${row.unreadDiscrepancyCount} informe(s) de entrega incompleta sin revisar.`
-              : `Informe de entrega incompleta recibido de Agro Market (${row.discrepancyReports?.length}).`}
-          </p>
-        )}
-
         {(onViewReport || onViewReceipt || (canModify && (onEdit || onCancel))) && (
           <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-3">
             {onViewReport && (
               <button type="button" onClick={onViewReport} className={btnSmall}>
                 <FileText className="size-3.5" />
-                {(row.discrepancyReports?.length ?? 0) > 0 ? "Ver informes" : "Ver informe"}
+                Ver informe
               </button>
             )}
             {row.dispatchReport?.pdfUrl && (

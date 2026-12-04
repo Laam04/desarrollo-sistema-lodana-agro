@@ -32,9 +32,6 @@ export type FarmerUnitProductivity = {
   lossRatePct: number | null
   shipped: number
   received: number
-  deliveryDiff: number
-  soldInMarket: number
-  marketRotationPct: number | null
 }
 
 export type FarmerCropBreakdown = {
@@ -46,12 +43,10 @@ export type FarmerCropBreakdown = {
   lossRatePct: number | null
   shipped: number
   received: number
-  soldInMarket: number
   deliveredValueUsd: number
   directCostsUsd: number | null
   estimatedLossUsd: number | null
   topReason: string | null
-  marketRotationPct: number | null
 }
 
 export type FarmerZoneYield = {
@@ -98,8 +93,6 @@ export type FarmerRecommendation = {
 export type FarmerEconomics = {
   /** Ingreso real del agricultor: recibido conforme por Agro Market × precio de finca */
   deliveredToMarketUsd: number
-  /** Valor de envíos aún en tránsito o pendientes de recepción a precio de finca */
-  inTransitValueUsd: number
   /** Gastos registrados de la finca (directos + generales) */
   farmCostsUsd: number
   directCostsUsd: number
@@ -110,8 +103,6 @@ export type FarmerEconomics = {
   estimatedFieldLossUsd: number | null
   /** Porcentaje de volumen perdido que contaba con precio de referencia */
   pricedFieldLossPct: number | null
-  /** Valor económico estimado por diferencias entre enviado y recibido en Agro Market */
-  deliveryDifferenceUsd: number
   /** Líneas de entrega sin precio unitario de finca */
   unpricedDeliveryLines: number
 }
@@ -175,15 +166,7 @@ export type RawDeliveryRow = {
   unit: string
   shippedQty: number
   receivedQty: number
-  closedWithDiff: boolean
-  pendingReception: boolean
   farmUnitPrice: number | null
-}
-
-export type RawMarketRotationRow = {
-  crop: string
-  unit: string
-  soldQty: number
 }
 
 export type RawCostSummary = {
@@ -210,7 +193,6 @@ export function computeFarmerImpactModel(input: {
   harvests: RawHarvestRow[]
   losses: RawLossRow[]
   deliveries: RawDeliveryRow[]
-  marketRotations: RawMarketRotationRow[]
   costs: RawCostSummary
   previous?: PreviousPeriodSnapshot | null
   comparisonNote?: string | null
@@ -252,7 +234,6 @@ export function computeFarmerImpactModel(input: {
       losses: number
       shipped: number
       received: number
-      soldInMarket: number
       deliveredValueUsd: number
       estimatedLossUsd: number
       hasLossPrice: boolean
@@ -277,9 +258,6 @@ export function computeFarmerImpactModel(input: {
         lossRatePct: null,
         shipped: 0,
         received: 0,
-        deliveryDiff: 0,
-        soldInMarket: 0,
-        marketRotationPct: null,
       }
       unitMap.set(unit, entry)
     }
@@ -298,7 +276,6 @@ export function computeFarmerImpactModel(input: {
         losses: 0,
         shipped: 0,
         received: 0,
-        soldInMarket: 0,
         deliveredValueUsd: 0,
         estimatedLossUsd: 0,
         hasLossPrice: false,
@@ -388,13 +365,9 @@ export function computeFarmerImpactModel(input: {
     lossCauseMap.set(lcKey, lc)
   }
 
-  // 4. Entregas del agricultor a Agro Market (ingreso real del agricultor + diferencias)
+  // 4. Entregas del agricultor a Agro Market (valor histórico recibido a precio de finca)
   let deliveredToMarketUsd = 0
-  let inTransitValueUsd = 0
-  let deliveryDifferenceUsd = 0
   let unpricedDeliveryLines = 0
-  let closedDiffLines = 0
-  let pendingLines = 0
 
   for (const d of input.deliveries) {
     const u = getUnit(d.unit)
@@ -405,13 +378,7 @@ export function computeFarmerImpactModel(input: {
     c.shipped += d.shippedQty
     c.received += d.receivedQty
 
-    const diffQty = Math.max(0, round2(d.shippedQty - d.receivedQty))
-    if (d.closedWithDiff && diffQty > 0) {
-      u.deliveryDiff += diffQty
-      closedDiffLines += 1
-    } else if (d.pendingReception && diffQty > 0) {
-      pendingLines += 1
-    }
+    if (d.receivedQty <= 0) continue
 
     const unitPrice =
       d.farmUnitPrice && d.farmUnitPrice > 0
@@ -427,21 +394,6 @@ export function computeFarmerImpactModel(input: {
     deliveredToMarketUsd += receivedUsd
     c.deliveredValueUsd += receivedUsd
 
-    if (diffQty > 0) {
-      if (d.closedWithDiff) {
-        deliveryDifferenceUsd += round2(diffQty * unitPrice)
-      } else if (d.pendingReception) {
-        inTransitValueUsd += round2(diffQty * unitPrice)
-      }
-    }
-  }
-
-  // 5. Señal de demanda / rotación en Agro Market (NO se suma al dinero del agricultor ni crea filas fantasma)
-  for (const r of input.marketRotations) {
-    const u = unitMap.get(r.unit)
-    if (u) u.soldInMarket += r.soldQty
-    const c = cropMap.get(`${r.crop}||${r.unit}`)
-    if (c) c.soldInMarket += r.soldQty
   }
 
   // Finalizar unidades
@@ -456,11 +408,7 @@ export function computeFarmerImpactModel(input: {
         affectingLosses: round2(u.affectingLosses),
         shipped: round2(u.shipped),
         received: round2(u.received),
-        deliveryDiff: round2(u.deliveryDiff),
-        soldInMarket: round2(u.soldInMarket),
         lossRatePct: u.harvested > 0 && lossBase > 0 ? Math.round((lossBase / u.harvested) * 1000) / 10 : 0,
-        marketRotationPct:
-          u.received > 0 ? Math.min(100, Math.round((u.soldInMarket / u.received) * 1000) / 10) : null,
       }
     })
     .toSorted((a, b) => b.harvested - a.harvested || a.unit.localeCompare(b.unit, 'es-EC'))
@@ -488,13 +436,10 @@ export function computeFarmerImpactModel(input: {
         lossRatePct: c.harvested > 0 && c.losses > 0 ? Math.round((c.losses / c.harvested) * 1000) / 10 : 0,
         shipped: round2(c.shipped),
         received: round2(c.received),
-        soldInMarket: round2(c.soldInMarket),
         deliveredValueUsd: round2(c.deliveredValueUsd),
         directCostsUsd: unitCount === 1 ? round2(directCostsByCrop.get(c.crop) ?? 0) : null,
         estimatedLossUsd: c.hasLossPrice ? round2(c.estimatedLossUsd) : null,
         topReason: topReasonEntry?.[0] ?? null,
-        marketRotationPct:
-          c.received > 0 ? Math.min(100, Math.round((c.soldInMarket / c.received) * 1000) / 10) : null,
       }
     })
     .toSorted(
@@ -553,14 +498,12 @@ export function computeFarmerImpactModel(input: {
 
   const economics: FarmerEconomics = {
     deliveredToMarketUsd: round2(deliveredToMarketUsd),
-    inTransitValueUsd: round2(inTransitValueUsd),
     farmCostsUsd: round2(input.costs.totalUsd),
     directCostsUsd: round2(input.costs.directUsd),
     generalCostsUsd: round2(input.costs.generalUsd),
     estimatedBalanceUsd: round2(deliveredToMarketUsd - input.costs.totalUsd),
     estimatedFieldLossUsd: pricedLossQty > 0 ? round2(totalFieldLossUsd) : null,
     pricedFieldLossPct: totalLossQty > 0 ? Math.round((pricedLossQty / totalLossQty) * 1000) / 10 : null,
-    deliveryDifferenceUsd: round2(deliveryDifferenceUsd),
     unpricedDeliveryLines,
   }
 
@@ -642,20 +585,6 @@ export function computeFarmerImpactModel(input: {
     })
   }
 
-  if (closedDiffLines > 0 && economics.deliveryDifferenceUsd > 0) {
-    recommendations.push({
-      priority: 'high',
-      title: `Revisar diferencias en entregas a Agro Market (${usdFmt.format(economics.deliveryDifferenceUsd)})`,
-      detail: `Se cerraron ${closedDiffLines} línea(s) de envío con menos producto recibido que despachado. Verifica pesaje y embalaje antes del despacho.`,
-    })
-  } else if (pendingLines > 0 && economics.inTransitValueUsd > 0) {
-    recommendations.push({
-      priority: 'info',
-      title: `Entregas pendientes de confirmación (${usdFmt.format(economics.inTransitValueUsd)})`,
-      detail: `Tienes ${pendingLines} línea(s) enviadas a Agro Market aún sin recepción completa; al confirmarse se sumarán a tu ingreso de finca.`,
-    })
-  }
-
   if (input.period.comparable && input.previous && economics.farmCostsUsd > 0) {
     const costDelta = safePctChange(economics.farmCostsUsd, input.previous.farmCostsUsd)
     if (costDelta !== null && costDelta >= 15) {
@@ -675,15 +604,6 @@ export function computeFarmerImpactModel(input: {
     })
   }
 
-  const highDemandCrop = crops.find((c) => c.received > 0 && (c.marketRotationPct ?? 0) >= 80)
-  if (highDemandCrop) {
-    recommendations.push({
-      priority: 'info',
-      title: `Alta demanda de ${highDemandCrop.crop} en Agro Market`,
-      detail: `Agro Market ya colocó el ${numFmt.format(highDemandCrop.marketRotationPct ?? 0)} % de lo entregado (${numFmt.format(highDemandCrop.soldInMarket)} de ${numFmt.format(highDemandCrop.received)} ${highDemandCrop.unit}). Conviene priorizar próximos despachos.`,
-    })
-  }
-
   if (zoneYields.length > 0) {
     const bestZone = zoneYields[0]
     recommendations.push({
@@ -700,7 +620,7 @@ export function computeFarmerImpactModel(input: {
   ]
   if (economics.unpricedDeliveryLines > 0) {
     limitations.push(
-      `${economics.unpricedDeliveryLines} línea(s) de envío no tenían precio de finca registrado y no pudieron valorizarse en dólares.`,
+      `${economics.unpricedDeliveryLines} línea(s) con recepción registrada no tenían precio de finca para calcular su valor.`,
     )
   }
   if (economics.pricedFieldLossPct !== null && economics.pricedFieldLossPct < 100) {

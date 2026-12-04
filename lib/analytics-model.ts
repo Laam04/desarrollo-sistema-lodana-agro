@@ -53,7 +53,7 @@ export function formatChartDetailLabel(label: string) {
 
 export type MonthRange = { from: string; to: string }
 export type Metric = 'harvested' | 'useful' | 'harvestCount' | 'losses' | 'affectingLosses' |
-  'statisticalLosses' | 'unclassifiedLosses' | 'deducted' | 'shipped' | 'received' | 'sold'
+  'statisticalLosses' | 'unclassifiedLosses' | 'deducted' | 'shipped' | 'received'
 
 export type MonthlyPoint = { month: string } & Partial<Record<Metric, number>>
 type Observation = { month: string; quantity: number }
@@ -87,11 +87,9 @@ export type AnalyticsFinancials = {
   previousCostsUsd: number
   deliveredUsd: number
   previousDeliveredUsd: number
-  salesUsd: number
-  previousSalesUsd: number
   topCategories: { name: string; amountUsd: number }[]
-  byCrop: { crop: string; deliveredUsd: number; salesUsd: number; directCostsUsd: number }[]
-  monthly: { month: string; costsUsd: number; deliveredUsd: number; salesUsd: number }[]
+  byCrop: { crop: string; deliveredUsd: number; directCostsUsd: number }[]
+  monthly: { month: string; costsUsd: number; deliveredUsd: number }[]
 }
 
 export type AnalyticsReport = {

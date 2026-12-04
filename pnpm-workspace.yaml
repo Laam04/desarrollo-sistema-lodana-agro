@@ -1,5 +1,10 @@
 pmOnFail: ignore
 
+overrides:
+  cross-spawn: 7.1.0
+  '@prisma/config>deepmerge-ts': 8.0.0
+  '@prisma/config>effect': 3.22.1
+
 minimumReleaseAgeExclude:
   - '@next/*'
   - next

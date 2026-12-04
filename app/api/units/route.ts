@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { cleanName } from '@/lib/production-validation'
 import { activeHarvest, committedStock } from '@/lib/production-stock'
 import { editableShipmentStatuses } from '@/lib/shipment-status'
@@ -8,8 +8,8 @@ import { retireIfExpired } from '@/lib/trash'
 
 export async function GET(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'reception', 'admin'])
-    const includeInactive = actor !== 'reception' && new URL(request.url).searchParams.get('includeInactive') === 'true'
+    await requireProfile(['production', 'admin'])
+    const includeInactive = new URL(request.url).searchParams.get('includeInactive') === 'true'
     const units = await prisma.unit.findMany({
       where: { deletedAt: null, active: includeInactive ? undefined : true },
       orderBy: { name: 'asc' },
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request)
     const name = cleanName(body.name)
     const id = typeof body.id === 'string' ? body.id : ''
@@ -69,7 +69,7 @@ export function PATCH(request: Request) { return save(request, true) }
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await readBody(request)
     if (typeof id !== 'string' || !id) throw new ProductionError('Indica la unidad que quieres desactivar.')
     await runSerializable(async (tx) => {

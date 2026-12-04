@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { ProductionError, productionError } from '@/lib/production-api'
 import { sameValue } from '@/lib/profile-session'
 import { runScheduledReports } from '@/lib/report-automation'
-import { isValidIsoDay } from '@/lib/market-data'
+import { isValidIsoDay } from '@/lib/report-periods'
 import { isValidMonthKey } from '@/lib/report-periods'
 
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } as const

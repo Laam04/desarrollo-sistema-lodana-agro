@@ -54,10 +54,10 @@ import {
 import {
   cents as parseCents,
   receiptCode,
-} from '@/lib/market-data'
+} from '@/lib/production-format'
 import { editableShipmentStatuses, shipmentStatusLabels } from '@/lib/shipment-status'
 import { ReceiptPhotoField, ReceiptPhotoModal } from '@/components/receipt-photo-field'
-import { LodanaDiscrepancyInbox, ShipmentReportModal } from '@/components/shipment-report-modal'
+import { ShipmentReportModal } from '@/components/shipment-report-modal'
 import { triggerBrandTransition } from '@/components/route-transition-overlay'
 import type { ShipmentReportSummaryDto } from '@/lib/shipment-report-types'
 
@@ -171,8 +171,6 @@ type HistoryRow = {
   }[]
   reports?: ShipmentReportSummaryDto[]
   dispatchReport?: ShipmentReportSummaryDto | null
-  discrepancyReports?: ShipmentReportSummaryDto[]
-  unreadDiscrepancyCount?: number
 }
 
 type HistoryPage = { rows: HistoryRow[]; hasNext: boolean }
@@ -798,7 +796,7 @@ function NaturalConfirmModal({
 export function ProductionEasyHome() {
   const todayStr = today()
   const todayPretty = longDateFmt.format(new Date(`${todayStr}T00:00:00Z`))
-  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
+
 
   const { data: todayHarvests } = useSWR<HistoryPage>(
     `/api/harvests?${new URLSearchParams({ page: '1', from: todayStr, to: todayStr })}`,
@@ -841,7 +839,7 @@ export function ProductionEasyHome() {
     },
     {
       href: '/lodana?seccion=envios',
-      title: 'Enviar a Agro Market',
+      title: 'Registrar despacho',
       subtitle: 'Manda tu cosecha lista para la venta.',
       badge: readyToShipCount > 0 ? `${readyToShipCount} listo(s)` : 'Sin stock hoy',
       icon: Truck,
@@ -913,10 +911,6 @@ export function ProductionEasyHome() {
         </div>
       </section>
 
-      <LodanaDiscrepancyInbox
-        compact
-        onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
-      />
 
       {/* 4 acciones diarias esenciales visibles de inmediato */}
       <section aria-label="Acciones diarias" className="grid gap-3 sm:grid-cols-2 sm:gap-4">
@@ -982,12 +976,7 @@ export function ProductionEasyHome() {
           })}
         </div>
       </section>
-      <ShipmentReportModal
-        shipmentId={reportModal?.shipmentId ?? null}
-        initialReportId={reportModal?.reportId}
-        canAcknowledge
-        onClose={() => setReportModal(null)}
-      />
+
     </div>
   )
 }
@@ -1073,11 +1062,11 @@ export function ProductionEasySection({
     fileName?: string | null
     heading?: string
   } | null>(null)
-  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
+  const [reportShipmentId, setReportShipmentId] = useState<string | null>(null)
   const [lastDispatchReport, setLastDispatchReport] = useState<{
     shipmentId: string
     shipmentCode: string
-    reportId: string | null
+
     reportCode: string | null
     pdfUrl: string | null
   } | null>(null)
@@ -1659,7 +1648,7 @@ export function ProductionEasySection({
           kind: 'success',
           text: editingRecord
             ? 'Los cambios de la cosecha se guardaron correctamente.'
-            : 'Cosecha guardada. Ya quedó disponible para enviar a Agro Market.',
+            : 'Cosecha guardada. Ya está disponible para despachar.',
         })
       } else if (section === 'mermas') {
         const payload: Record<string, unknown> = {
@@ -1733,7 +1722,7 @@ export function ProductionEasySection({
           setLastDispatchReport({
             shipmentId: saved.id,
             shipmentCode: saved.code ?? 'Envío',
-            reportId: saved.dispatchReport?.id ?? null,
+
             reportCode: saved.dispatchReport?.reportCode ?? null,
             pdfUrl: saved.dispatchReport?.pdfUrl ?? null,
           })
@@ -1743,7 +1732,7 @@ export function ProductionEasySection({
           kind: 'success',
           text: wasEditing
             ? `Envío ${saved.code ?? ''} actualizado y su informe de despacho fue regenerado.`
-            : `Envío ${saved.code ?? ''} registrado con informe de despacho. Agro Market ya puede verlo y recibirlo.`,
+            : `Envío ${saved.code ?? ''} registrado con su informe de despacho.`,
         })
       } else {
         const payload: Record<string, unknown> = {
@@ -1857,11 +1846,11 @@ export function ProductionEasySection({
       icon: TrendingDown,
     },
     envios: {
-      title: editingShipmentId ? `Corregir envío ${editingShipmentCode}` : 'Enviar a Agro Market',
+      title: editingShipmentId ? `Corregir envío ${editingShipmentCode}` : 'Registrar despacho',
       historyLabel: 'Ver envíos realizados',
       saveLabel: editingShipmentId ? 'Guardar cambios del envío' : 'Revisar y confirmar envío',
       confirmTitle: editingShipmentId ? '¿Guardar cambios del envío?' : '¿Confirmar este envío?',
-      confirmBtn: editingShipmentId ? 'Sí, guardar cambios' : 'Sí, enviar a Agro Market',
+      confirmBtn: editingShipmentId ? 'Sí, guardar cambios' : 'Sí, registrar despacho',
       icon: Truck,
     },
     costos: {
@@ -1882,11 +1871,6 @@ export function ProductionEasySection({
     <div className="mx-auto grid max-w-4xl gap-5">
       <EasyToast notice={notice} onClose={() => setNotice(null)} />
 
-      {section === 'envios' && (
-        <LodanaDiscrepancyInbox
-          onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
-        />
-      )}
 
       {section === 'envios' && lastDispatchReport && (
         <div
@@ -1900,7 +1884,7 @@ export function ProductionEasySection({
                 Informe de despacho generado · {lastDispatchReport.reportCode ?? lastDispatchReport.shipmentCode}
               </p>
               <p className="text-xs text-muted-foreground">
-                Agro Market también puede consultar este informe del envío {lastDispatchReport.shipmentCode}.
+                Puedes descargar el informe del envío {lastDispatchReport.shipmentCode}.
               </p>
             </div>
           </div>
@@ -1908,10 +1892,7 @@ export function ProductionEasySection({
             <button
               type="button"
               onClick={() =>
-                setReportModal({
-                  shipmentId: lastDispatchReport.shipmentId,
-                  reportId: lastDispatchReport.reportId,
-                })
+                setReportShipmentId(lastDispatchReport.shipmentId)
               }
               className={ui.btnSmall}
             >
@@ -3011,7 +2992,7 @@ export function ProductionEasySection({
                         className="flex w-full items-center justify-between gap-2 text-left text-base font-semibold text-[#24523b] dark:text-[#a8d5b3]"
                       >
                         <span className="flex flex-wrap items-center gap-2">
-                          <span>+ Agregar nota o foto para Agro Market (opcional)</span>
+                          <span>+ Agregar nota o foto del despacho (opcional)</span>
                           {hasAttachedShipmentPhoto && (
                             <span className="rounded-full bg-[#e4f0e7] px-2.5 py-0.5 text-xs font-bold text-[#1f4834] dark:bg-[#234634] dark:text-[#d5f0dc]">
                               Foto adjunta
@@ -3037,7 +3018,7 @@ export function ProductionEasySection({
                                     ? null
                                     : editingRecord?.noteImageName ?? null
                               }
-                              helperText="Opcional: toma una foto con tu teléfono o sube una imagen de la carga o guía para Agro Market."
+                              helperText="Opcional: toma una foto con tu teléfono o sube una imagen de la carga o guía del despacho."
                               onChange={(next) => {
                                 if (next) {
                                   setShipmentPhotoAction('replace')
@@ -3053,7 +3034,7 @@ export function ProductionEasySection({
                             />
                           </div>
                           <label className="grid gap-1.5 text-sm font-semibold">
-                            Nota para Agro Market (opcional)
+                            Nota del despacho (opcional)
                             <textarea
                               rows={2}
                               maxLength={2000}
@@ -3672,50 +3653,18 @@ export function ProductionEasySection({
                       </p>
                     )}
 
-                    {section === 'envios' && (row.discrepancyReports?.length ?? 0) > 0 && (
-                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <TriangleAlert className="size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
-                          {(row.unreadDiscrepancyCount ?? 0) > 0
-                            ? `Agro Market envió ${row.unreadDiscrepancyCount} informe(s) de entrega incompleta sin revisar`
-                            : `Informe de entrega incompleta recibido de Agro Market (${row.discrepancyReports?.length})`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReportModal({
-                              shipmentId: row.id,
-                              reportId:
-                                row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
-                                row.discrepancyReports?.[0]?.id ??
-                                null,
-                            })
-                          }
-                          className="font-bold underline"
-                        >
-                          Revisar informe
-                        </button>
-                      </div>
-                    )}
-
                     <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/60 pt-3">
                       {section === 'envios' && (
                         <>
                           <button
                             type="button"
                             onClick={() =>
-                              setReportModal({
-                                shipmentId: row.id,
-                                reportId:
-                                  row.discrepancyReports?.find((r) => !r.acknowledgedAt)?.id ??
-                                  row.dispatchReport?.id ??
-                                  null,
-                              })
+                              setReportShipmentId(row.id)
                             }
                             className={ui.btnSmall}
                           >
                             <FileText className="size-4" aria-hidden />
-                            {(row.discrepancyReports?.length ?? 0) > 0 ? 'Ver informes' : 'Ver informe'}
+                            Ver informe
                           </button>
                           {row.dispatchReport?.pdfUrl && (
                             <a href={row.dispatchReport.pdfUrl} download className={ui.btnSmall}>
@@ -3750,7 +3699,7 @@ export function ProductionEasySection({
                               url: row.noteImageUrl!,
                               title: `${row.code || 'Envío'} · ${formatDate(row.date)}`,
                               fileName: row.noteImageName,
-                              heading: 'Foto del envío para Agro Market',
+                              heading: 'Foto del despacho',
                             })
                           }
                           className={ui.btnSmall}
@@ -3897,7 +3846,7 @@ export function ProductionEasySection({
           <div className="grid gap-3">
             <p>
               Vas a enviar <strong>{shipmentLines.length} producto(s)</strong> a{' '}
-              <strong>Agro Market</strong> con fecha <strong>{readableDate(date)}</strong>:
+              el destino externo con fecha <strong>{readableDate(date)}</strong>:
             </p>
             <ul className="grid gap-1.5 rounded-xl bg-muted/40 p-3 text-sm">
               {shipmentLines.map((line) => (
@@ -3947,10 +3896,8 @@ export function ProductionEasySection({
 
       <ReceiptPhotoModal receipt={viewingReceipt} onClose={() => setViewingReceipt(null)} />
       <ShipmentReportModal
-        shipmentId={reportModal?.shipmentId ?? null}
-        initialReportId={reportModal?.reportId}
-        canAcknowledge
-        onClose={() => setReportModal(null)}
+        shipmentId={reportShipmentId}
+        onClose={() => setReportShipmentId(null)}
       />
 
       {/* Confirmación de borrado (con tranquilidad de papelera) */}

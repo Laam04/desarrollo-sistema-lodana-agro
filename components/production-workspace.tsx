@@ -17,6 +17,7 @@ import {
   Truck,
   Wheat,
 } from 'lucide-react'
+import type { AccountProfile } from '@/lib/account-profile'
 import { AgroWorkspace } from '@/components/agro-workspace'
 import { AnalyticsDashboard } from '@/components/analytics-dashboard'
 import { CropsManager } from '@/components/crops-manager'
@@ -56,9 +57,9 @@ const easySections = [
   },
   {
     id: 'envios',
-    label: 'Enviar a Agro Market',
+    label: 'Despachos',
     icon: Truck,
-    title: 'Enviar a Agro Market',
+    title: 'Despachos',
     description: 'Selecciona el producto disponible y confirma el envío.',
   },
   {
@@ -73,7 +74,7 @@ const easySections = [
     label: 'Reportes e impacto',
     icon: FileBarChart2,
     title: 'Reportes e impacto',
-    description: 'Reportes automáticos de productividad, ventas a Agro Market e impacto económico.',
+    description: 'Reportes automáticos de productividad, despachos e impacto económico.',
   },
   {
     id: 'resumen',
@@ -104,14 +105,14 @@ const fullSections = [
     label: 'Reportes e impacto',
     icon: FileBarChart2,
     title: 'Reportes automáticos e impacto',
-    description: 'Reportes semanales y mensuales de productividad, entregas a Agro Market e impacto económico.',
+    description: 'Reportes semanales y mensuales de productividad, entregas históricas e impacto económico.',
   },
   {
     id: 'resumen',
     label: 'Resumen',
     icon: BarChart3,
     title: 'Análisis de producción',
-    description: 'Consulta la evolución de la cosecha, las mermas y los movimientos de Agro Market por cultivo y unidad.',
+    description: 'Consulta la evolución de la cosecha, las mermas y los despachos por cultivo y unidad.',
   },
   {
     id: 'cosechas',
@@ -217,7 +218,7 @@ function ModeToggle({
   )
 }
 
-export function ProductionWorkspace({ profile = 'production' }: { profile?: Profile }) {
+export function ProductionWorkspace({ profile = 'production', account }: { profile?: Profile; account: AccountProfile }) {
   const params = useSearchParams()
   const [mode, setMode] = useState<ViewMode>('easy')
 
@@ -329,6 +330,7 @@ export function ProductionWorkspace({ profile = 'production' }: { profile?: Prof
 
   return (
     <AgroWorkspace
+      account={account}
       title="Producción agrícola"
       path="/lodana"
       sections={sections}

@@ -1,74 +1,39 @@
 # Lodana Agro
 
-**Construcción del sistema de reportes automáticos de productividad y análisis de impacto para el agricultor.**
+Sistema de producción agrícola de la **Finca Experimental Lodana** de la Universidad Laica Eloy Alfaro de Manabí (ULEAM). Usa Next.js, React, Prisma y PostgreSQL.
 
-Sistema web desarrollado como proyecto de titulación de la carrera de Ingeniería en Software de la **Universidad Laica Eloy Alfaro de Manabí (ULEAM)** para digitalizar los procesos de producción agrícola de la **Finca Experimental Lodana** y su comercialización en **Agro Market**, garantizando trazabilidad desde la cosecha hasta la venta final y generando reportes periódicos automáticos e indicadores descriptivos para la toma de decisiones.
+- **Producción** en `/lodana`. Cultivos, variedades, zonas, áreas, unidades, cosechas, mermas, costos, despachos, disponibilidad y papelera.
+- **Consultas públicas** en `/consultas`. Estadísticas agregadas de meses cerrados con umbral mínimo de publicación.
+- **Reportes** en `/reportes`. Producción, costos, despachos, consolidado de impacto, reportes semanales y exportaciones en PDF y CSV.
+- **Administración** en `/administracion`. Usuarios, roles, sesiones, auditoría, supervisión y automatización de reportes.
 
-## Arquitectura y módulos
+## Instalación y actualización
 
-- **Stack principal**: Next.js 16 (App Router + Turbopack), React 19, TypeScript, PostgreSQL 16, Prisma ORM 6, Tailwind CSS 4, shadcn/ui + Base UI, Lucide Icons y SWR.
-- **Autenticación y autorización**: Acceso por perfiles (`production`, `reception`, `queries`, `admin`) mediante PIN verificado en servidor, cookies firmadas con HMAC-SHA256 (`__Host-lodana-profile` en producción), sesiones revocables en PostgreSQL (`ProfileSession`), límite de intentos por cliente (`ProfileLoginAttempt`), y gestión persistente de habilitación y credenciales con hash `scrypt` (`ProfileAccessConfig`).
-- **Espacios de trabajo**:
-  - **Producción agrícola (`/lodana`)**: cultivos, variedades, zonas compartidas, áreas, unidades, cosechas, mermas, costos, despachos hacia Agro Market, disponibilidad, papelera recuperable (60 días) y resumen analítico interno.
-  - **Agro Market (`/agro-market`)**: recepciones totales/parciales/con diferencias, historial de recibos, existencias, ventas, anulación con devolución de saldo, exportación CSV y resumen comercial semanal.
-  - **Consultas públicas (`/consultas`)**: acceso sin PIN a series mensuales cerradas con umbral de privacidad (`≥ 3` registros por celda).
-  - **Panel administrativo (`/administracion`)**: dashboard de supervisión, supervisión operativa y verificaciones de integridad, gestión de accesos y perfiles, auditoría inmutable filtrable y configuración general.
-  - **Centro de reportes automáticos (`/reportes`)**: generación manual con vista previa, 6 tipos de informes estructurados, historial con distinción automático/manual, análisis determinista descriptivo, exportación institucional a **PDF** (vectorial multipágina sin dependencias pesadas) y **CSV**, y automatización periódica con recuperación de períodos pendientes.
+1. Configura `DATABASE_URL`, `DIRECT_URL`, `APP_ORIGIN` y `LODANA_SESSION_SECRET` en `.env`. Usa el origen HTTPS canónico en producción y un secreto aleatorio de al menos 32 caracteres. Para un proxy inverso propio, configura `LODANA_CLIENT_IP_HEADER` con una cabecera que el proxy sobrescriba. En Vercel se usa la cabecera de la plataforma.
+2. Instala las dependencias, genera Prisma con `npx prisma generate` y aplica `npm run db:migrate`. En una base de pruebas vacía puedes ejecutar `npm run db:seed` para cargar datos de ejemplo.
+3. Ejecuta `npm run dev` para desarrollo. En una instalación nueva, define un PIN aleatorio de 6 a 12 dígitos en `LODANA_PIN_ADMIN`. En la portada, abre **Acceso administrativo** y selecciona **Usar el PIN de configuración inicial**. Las instalaciones con un PIN inicial persistido pueden usarlo para este paso.
+4. En **Administración → Usuarios y sesiones**, elige **Configurar cuenta**. Al guardarla, el sistema retira el PIN inicial y cierra sus sesiones. Vuelve a entrar por **Acceso administrativo** con el usuario y PIN de la cuenta creada.
 
-## Instalación y puesta en marcha local
+**Registrar usuario** en la portada crea una cuenta de Producción. La administración puede asignar el rol de Reportes al equipo. La cuenta única de administración accede a todas las áreas protegidas y gestiona usuarios y sesiones. En una actualización con varias cuentas administrativas, la migración conserva la activa más antigua (o habilita la más antigua si todas estaban deshabilitadas), convierte las demás a Producción y revoca las sesiones de esas cuentas.
 
-1. **Variables de entorno**: copia `.env.example` a `.env` y configura:
-   - `DATABASE_URL` y `DIRECT_URL` (PostgreSQL 16 local en puerto `5433` o Neon serverless).
-   - `LODANA_SESSION_SECRET` (mínimo 32 caracteres aleatorios).
-   - `APP_ORIGIN` (`http://localhost:3000` en local; origen HTTPS canónico en producción).
-   - `LODANA_PIN_PRODUCTION`, `LODANA_PIN_RECEPTION`, `LODANA_PIN_QUERIES`, `LODANA_PIN_ADMIN` (exactamente 4 caracteres).
-   - `CRON_SECRET` (secreto Bearer mínimo 32 caracteres para `/api/cron/reports`). El nombre anterior `LODANA_CRON_SECRET` sigue disponible para instalaciones existentes.
-2. **Base de datos local de pruebas**:
-   ```bash
-   npm run db:test:start
-   npm run db:migrate
-   npm run db:seed
-   ```
-3. **Ejecución en desarrollo**:
-   ```bash
-   npm run dev
-   ```
-   Disponible en `http://localhost:3000`.
+Cada persona usa un usuario único y un PIN de 6 a 12 dígitos almacenado con scrypt. **Mi perfil** muestra cuándo se inició la sesión y su vencimiento a las ocho horas. Desde allí se puede cambiar el PIN o cerrar la sesión. Cambiar el PIN cierra las demás sesiones. Los cambios administrativos de rol, el restablecimiento de PIN y la deshabilitación revocan las sesiones afectadas.
 
-## Nuevos modelos de datos (migración `20261124000000_admin_and_reports`)
+Lodana conserva los despachos, las recepciones históricas y los reportes guardados. Los paneles y reportes nuevos muestran los despachos y las cantidades registradas como recibidas. Una entrega repartida entre varios destinos se registra sin alertas ni saldos pendientes por la cantidad que recibió Agro Market.
 
-Antes de actualizar una instalación existente, cambia en **Administración → Accesos** los PIN de más de 4 caracteres guardados en la base de datos. Ajusta también cualquier PIN de entorno más largo. Los PIN existentes de cuatro caracteres se pueden seguir usando.
+## API de integración de cosechas
 
-La migración `20261127130000_archive_market_reference_prices` conserva las referencias históricas de precios y las desvincula de los catálogos activos.
+`POST /api/integrations/agro-market/harvests` requiere una sesión de producción o administración y el mismo origen de la aplicación. El cuerpo JSON contiene de 1 a 50 IDs en `harvestIds`. Usa los identificadores devueltos por `GET /api/harvests`.
 
-- `ProfileAccessConfig`: estado de habilitación y hash `scrypt` opcional del PIN por perfil (mantiene compatibilidad con los PINs de entorno cuando `pinHash` es `null`). Nunca se permite deshabilitar `admin`.
-- `SystemSetting`: configuración persistente tipada (`institution` para encabezados institucionales y `reporting` para periodicidad y ventanas de recuperación).
-- `GeneratedReport`: almacenamiento persistente y reproducible de informes (`payloadJson`, `summaryJson`, `filtersJson`, `trigger`, `cadence`, `status`, `attempts`, `errorMessage`) con clave única `dedupeKey` para evitar duplicados en reportes automáticos.
-- `ReportAutomationRun`: bitácora de ejecuciones automáticas (origen, períodos evaluados, creados, omitidos y fallidos).
+Configura `AGRO_MARKET_HARVEST_URL` con la URL HTTPS del receptor y `AGRO_MARKET_HARVEST_TOKEN` con un token Bearer de al menos 32 caracteres. En desarrollo se admite HTTP a localhost. Lodana envía un POST con `Authorization: Bearer <token>`, `Content-Type: application/json` e `Idempotency-Key`. El receptor devuelve un 2xx después de aceptar el lote y debe deduplicar reintentos con esa clave y actualizar cada cosecha por `(source, id)`.
 
-## Endpoints de Administración y Reportes
+Cada lote incluye `schemaVersion: 1`, `source: "finca-lodana"` y `harvests`. Cada cosecha incluye `id`, `date` (AAAA-MM-DD), `updatedAt` (ISO 8601), `quantity` y `estimatedUnitPriceUsd` como decimales de texto, además de los pares `id` y `name` de cultivo, variedad, área y unidad. Variedad, área y precio pueden ser nulos. El envío no afecta stock ni genera despachos. Una corrección puede exportarse de nuevo seleccionando los mismos IDs. Si la solicitud vence o se rechaza, repite el mismo lote para conservar su clave siempre que sus datos sigan iguales. La API registra el resultado y el usuario en auditoría.
 
-### Administración (requieren perfil `admin`)
-| Método y ruta | Descripción |
+| Resultado | Estado HTTP |
 | --- | --- |
-| `GET /api/admin/overview` | Indicadores de supervisión, estado de módulos, actividad reciente y pendientes de automatización. |
-| `GET /api/admin/access` | Estado de perfiles, permisos, sesiones activas, bloqueos y eventos de seguridad (nunca expone PIN ni hashes). |
-| `PATCH /api/admin/access` | Acciones: `toggle_enabled`, `update_pin`, `reset_pin`, `revoke_sessions`, `clear_lockouts`. Todo se registra en `AuditLog`. |
-| `GET /api/admin/audit` | Consulta paginada, filtrable y de solo lectura sobre `AuditLog`. |
-| `GET /api/admin/operations` | Despachos pendientes/parciales/con diferencias, cancelaciones, papelera y 6 verificaciones automáticas de integridad. |
-| `GET / PATCH /api/admin/settings` | Lectura y actualización auditada de `institution` y `reporting`. |
-
-### Reportes y automatización
-| Método y ruta | Acceso | Descripción |
-| --- | --- | --- |
-| `GET /api/reports` | `queries`, `admin` | Historial paginado/filtrable de reportes, catálogos y estado de períodos pendientes. |
-| `POST /api/reports` | `queries`, `admin` | Genera vista previa (`save: false`) o guarda un reporte manual (`save: true`). |
-| `GET /api/reports/[id]` | `queries`, `admin` | Devuelve el detalle estructurado completo de un reporte almacenado. |
-| `POST /api/reports/[id]` | `admin` | Reintenta la generación de un reporte en estado `FAILED`. |
-| `GET /api/reports/[id]/export?format=pdf\|csv` | `queries`, `admin` | Descarga en PDF institucional o CSV UTF-8 protegido contra inyección de fórmulas. |
-| `POST /api/reports/export` | `queries`, `admin` | Exporta directamente a PDF o CSV desde parámetros de vista previa. |
-| `POST /api/reports/automation` | `admin` | Ejecuta recuperación de períodos pendientes o un cierre específico (`targetMonth` o `targetWeekDay`). |
-| `GET / POST /api/cron/reports` | `Bearer CRON_SECRET` | Endpoint externo idempotente para cron jobs. Admite `?asOf=AAAA-MM-DD`, `?targetMonth=AAAA-MM` y `?targetWeekDay=AAAA-MM-DD`. |
+| Lote aceptado, devuelve `deliveryId`, `harvestIds` y `sentCount` | 200 |
+| Datos inválidos o cosechas no activas | 400 o 404 |
+| Integración sin configurar | 503 |
+| Receptor inaccesible, rechazo o espera superior a 8 segundos | 502 o 504 |
 
 ## Configuración de reportes automáticos
 
@@ -113,4 +78,4 @@ npm run build      # Compilación de producción Next.js
 - Los gráficos incrustados en PDF utilizan trazado vectorial nativo liviano (líneas y barras agrupadas) optimizado para legibilidad en impresión A4; no renderizan capas interactivas del navegador.
 - El análisis de impacto es estrictamente descriptivo y determinista; no realiza inferencia causal ni sustituye una evaluación agronómica de campo.
 - El cálculo de costo directo por unidad útil excluye los gastos generales no asignados y se omite cuando un mismo cultivo se registra en múltiples unidades incompatibles dentro del período.
-- Para la consulta detallada de reglas de producción y Agro Market, consulta [PRODUCCION_AGRICOLA.md](PRODUCCION_AGRICOLA.md).
+- Para la consulta detallada de reglas de producción de Lodana, consulta [PRODUCCION_AGRICOLA.md](PRODUCCION_AGRICOLA.md).

@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
 import { runSerializable } from '@/lib/prisma'
-import { productionError, readBody, requireProfile } from '@/lib/production-api'
+import { productionError, readBody, requireSession } from '@/lib/production-api'
 import { assertShipmentEditable, findShipment, saveShipment, shipmentDraft } from '@/lib/shipments'
 
 type RouteContext = { params: Promise<{ id: string }> }
 
 export async function PATCH(request: Request, { params }: RouteContext) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await params
     const draft = shipmentDraft(await readBody(request, 2 * 1024 * 1024), false)
     const { shipment } = await runSerializable((tx) => saveShipment(tx, draft, actor, id))
@@ -19,7 +19,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
 export async function DELETE(_request: Request, { params }: RouteContext) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await params
     const result = await runSerializable(async (tx) => {
       const shipment = await findShipment(tx, id)

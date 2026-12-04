@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { productionError, readBody, requireProfile } from '@/lib/production-api'
+import { productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { getSystemConfig, saveSystemConfig } from '@/lib/system-config'
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } as const
@@ -15,7 +15,7 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   try {
-    const actor = await requireProfile(['admin'])
+    const { actor } = await requireSession(['admin'])
     const body = await readBody(request, 32 * 1024)
     const updated = await saveSystemConfig(
       { institution: body.institution, reporting: body.reporting },

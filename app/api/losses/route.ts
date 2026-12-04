@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { historyQuery } from '@/lib/production-history'
 import { activeHarvest, activeLoss, committedStock } from '@/lib/production-stock'
 import { lossDraft, lossSelect, saveLoss, serializeLoss } from '@/lib/harvest-loss'
@@ -51,7 +51,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request, 2 * 1024 * 1024)
     const { id, harvestId } = body
     if (typeof harvestId !== 'string' || !harvestId || (update && (typeof id !== 'string' || !id))) {
@@ -105,7 +105,7 @@ export function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await readBody(request)
     if (typeof id !== 'string' || !id) throw new ProductionError('Indica la merma que quieres eliminar.')
     const result = await runSerializable(async (tx) => {

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { ChevronDown, ChevronUp, FileSearch, Filter } from 'lucide-react'
 import { productionFetch } from '@/lib/production-client'
-import { MarketError, MarketPagination, marketUi } from '@/components/market-ui'
+import { WorkspaceError, WorkspacePagination, workspaceUi } from '@/components/workspace-ui'
 
 type AuditRow = {
   id: string
@@ -78,7 +78,7 @@ export function AdminAuditPanel() {
 
   return (
     <div className="grid gap-5">
-      <section className={`${marketUi.panel} p-4 sm:p-5`}>
+      <section className={`${workspaceUi.panel} p-4 sm:p-5`}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Filter className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" />
@@ -95,37 +95,37 @@ export function AdminAuditPanel() {
             value={q}
             onChange={(e) => { setQ(e.target.value); setPage(1) }}
             placeholder="Buscar ID, entidad, acción…"
-            className={`${marketUi.input} lg:col-span-2`}
+            className={`${workspaceUi.input} lg:col-span-2`}
           />
-          <select value={actor} onChange={(e) => { setActor(e.target.value); setPage(1) }} className={marketUi.input} aria-label="Filtrar por perfil">
-            <option value="">Todos los perfiles</option>
+          <select value={actor} onChange={(e) => { setActor(e.target.value); setPage(1) }} className={workspaceUi.input} aria-label="Filtrar por perfil histórico">
+            <option value="">Todos los usuarios</option>
             <option value="production">Producción agrícola</option>
             <option value="reception">Agro Market</option>
             <option value="queries">Consultas y reportes</option>
             <option value="admin">Administración</option>
             <option value="system-cron">Automatización (cron)</option>
           </select>
-          <select value={entity} onChange={(e) => { setEntity(e.target.value); setPage(1) }} className={marketUi.input}>
+          <select value={entity} onChange={(e) => { setEntity(e.target.value); setPage(1) }} className={workspaceUi.input}>
             <option value="">Todas las entidades</option>
             {(data?.entities ?? []).map((ent) => (
               <option key={ent} value={ent}>{ent}</option>
             ))}
           </select>
-          <select value={action} onChange={(e) => { setAction(e.target.value); setPage(1) }} className={marketUi.input}>
+          <select value={action} onChange={(e) => { setAction(e.target.value); setPage(1) }} className={workspaceUi.input}>
             <option value="">Todas las acciones</option>
             {(data?.actions ?? []).map((act) => (
               <option key={act} value={act}>{act}</option>
             ))}
           </select>
-          <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} className={marketUi.input} aria-label="Desde" />
-          <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} className={marketUi.input} aria-label="Hasta" />
+          <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} className={workspaceUi.input} aria-label="Desde" />
+          <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} className={workspaceUi.input} aria-label="Hasta" />
         </div>
       </section>
 
-      {error && <MarketError message={error.message} retry={() => mutate()} />}
+      {error && <WorkspaceError message={error.message} retry={() => mutate()} />}
 
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <div className="flex items-center gap-2">
             <FileSearch className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" />
             <h3 className="text-base font-semibold">Registros de auditoría</h3>
@@ -147,7 +147,7 @@ export function AdminAuditPanel() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className={marketUi.tableHead}>
+                    <tr className={workspaceUi.tableHead}>
                       <th className="px-3 py-2">Fecha y hora</th>
                       <th className="px-3 py-2">Perfil</th>
                       <th className="px-3 py-2">Operación</th>
@@ -161,7 +161,7 @@ export function AdminAuditPanel() {
                       const hasDetail = row.beforeJson !== null || row.afterJson !== null
                       const expanded = expandedId === row.id
                       return (
-                        <tr key={row.id} className={marketUi.row}>
+                        <tr key={row.id} className={workspaceUi.row}>
                           <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{fmtTimestamp(row.createdAt)}</td>
                           <td className="px-3 py-2 font-medium">{row.actorLabel}</td>
                           <td className="px-3 py-2">
@@ -218,7 +218,7 @@ export function AdminAuditPanel() {
                 )
               })()}
 
-              <MarketPagination page={data.page} hasNext={data.hasNext} selectPage={setPage} />
+              <WorkspacePagination page={data.page} hasNext={data.hasNext} selectPage={setPage} />
             </div>
           )}
         </div>

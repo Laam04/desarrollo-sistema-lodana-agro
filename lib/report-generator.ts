@@ -22,14 +22,13 @@ export const REPORT_TYPES = [
   'PRODUCTION',
   'COSTS',
   'SHIPMENTS_RECEPTIONS',
-  'MARKET_SALES',
   'CONSOLIDATED_IMPACT',
   'WEEKLY_OPERATIONAL',
 ] as const
 
 export type ReportType = (typeof REPORT_TYPES)[number]
 
-export const REPORT_TYPE_META: Record<ReportType, { label: string; scope: 'Finca Experimental Lodana' | 'Agro Market' | 'Finca Experimental Lodana y Agro Market'; description: string }> = {
+export const REPORT_TYPE_META: Record<ReportType, { label: string; scope: string; description: string }> = {
   PRODUCTION: {
     label: 'Reporte de producción agrícola',
     scope: 'Finca Experimental Lodana',
@@ -42,23 +41,18 @@ export const REPORT_TYPE_META: Record<ReportType, { label: string; scope: 'Finca
   },
   SHIPMENTS_RECEPTIONS: {
     label: 'Reporte de despachos y recepciones',
-    scope: 'Finca Experimental Lodana y Agro Market',
-    description: 'Cantidades enviadas, recibidas, diferencias de entrega y estado de envíos pendientes o parciales.',
-  },
-  MARKET_SALES: {
-    label: 'Reporte comercial de Agro Market',
-    scope: 'Agro Market',
-    description: 'Total vendido, volumen comercializado por unidad, ventas por producto, ganancia bruta estimada y evolución.',
+    scope: 'Finca Experimental Lodana',
+    description: 'Cantidades despachadas por cultivo y unidad, con recepciones históricas registradas.',
   },
   CONSOLIDATED_IMPACT: {
     label: 'Reporte consolidado de productividad y análisis de impacto',
-    scope: 'Finca Experimental Lodana y Agro Market',
-    description: 'Informe integral con indicadores de producción, costos, despachos, comercialización, estacionalidad y previsiones.',
+    scope: 'Finca Experimental Lodana',
+    description: 'Informe integral con indicadores de producción, costos, despachos, estacionalidad y previsiones.',
   },
   WEEKLY_OPERATIONAL: {
-    label: 'Reporte semanal de producción y comercialización',
-    scope: 'Finca Experimental Lodana y Agro Market',
-    description: 'Seguimiento operativo de lunes a domingo con cosechas, mermas, despachos, recepciones y ventas de Agro Market.',
+    label: 'Reporte semanal de producción',
+    scope: 'Finca Experimental Lodana',
+    description: 'Seguimiento operativo de lunes a domingo con cosechas, mermas, costos y despachos.',
   },
 }
 
@@ -98,7 +92,7 @@ export type ReportChart = {
 
 export type ReportPayload = {
   version: 1
-  type: ReportType
+  type: ReportType | 'MARKET_SALES'
   title: string
   scope: string
   cadence: 'WEEKLY' | 'MONTHLY' | 'CUSTOM'
@@ -466,7 +460,6 @@ async function queryShipmentsReceptionsData(from: string, to: string, cropId: st
         where: { deletedAt: null },
         include: {
           crop: { select: { name: true } },
-          variety: { select: { name: true } },
           unit: { select: { name: true } },
           receptionItems: {
             where: { deletedAt: null, parentItemId: null, reception: { deletedAt: null, receivedAt: { lt: ecEndExclusive } } },
@@ -476,16 +469,17 @@ async function queryShipmentsReceptionsData(from: string, to: string, cropId: st
       },
       receptions: {
         where: { deletedAt: null, receivedAt: { lt: ecEndExclusive } },
-        select: { closesWithDifferences: true },
+        select: { id: true },
+        take: 1,
       },
     },
     orderBy: [{ date: 'desc' }, { code: 'desc' }],
   })
 
-  const counts = { total: 0, pending: 0, partial: 0, received: 0, withDifferences: 0, cancelled: 0 }
-  const byUnit = new Map<string, { unit: string; shipped: number; received: number; difference: number }>()
-  const byCropUnit = new Map<string, { crop: string; unit: string; shipped: number; received: number; difference: number }>()
-  const attentionRows: { code: string; date: string; status: string; itemsSummary: string; pendingSummary: string }[] = []
+  const counts = { total: 0, withReceipt: 0, cancelled: 0 }
+  const byUnit = new Map<string, { unit: string; shipped: number; received: number }>()
+  const byCropUnit = new Map<string, { crop: string; unit: string; shipped: number; received: number }>()
+  const shipmentRows: { code: string; date: string; status: string; itemsSummary: string }[] = []
 
   for (const s of shipments) {
     if (s.status === 'CANCELLED' && s.updatedAt < ecEndExclusive) {
@@ -495,52 +489,36 @@ async function queryShipmentsReceptionsData(from: string, to: string, cropId: st
     counts.total += 1
 
     const itemNotes: string[] = []
-    const diffNotes: string[] = []
+    const hasReceipt = s.receptions.length > 0
+    if (hasReceipt) counts.withReceipt += 1
 
-    const quantities = s.items.map((item) => ({ item, received: item.receptionItems.reduce((sum, r) => sum.plus(r.receivedQuantity), new Prisma.Decimal(0)) }))
-    const fullyReceived = quantities.length > 0 && quantities.every(({ item, received }) => received.gte(item.quantity))
-    const status = fullyReceived ? 'RECEIVED'
-      : s.receptions.some((r) => r.closesWithDifferences) ? 'RECEIVED_WITH_DIFFERENCES'
-      : s.receptions.length > 0 ? 'PARTIALLY_RECEIVED' : 'IN_TRANSIT'
-    if (status === 'IN_TRANSIT') counts.pending += 1
-    else if (status === 'PARTIALLY_RECEIVED') counts.partial += 1
-    else if (status === 'RECEIVED') counts.received += 1
-    else counts.withDifferences += 1
-
-    for (const { item, received } of quantities) {
+    for (const item of s.items) {
       if ((cropId && item.cropId !== cropId) || (unitId && item.unitId !== unitId)) continue
       const sent = item.quantity.toNumber()
-      const rec = received.toNumber()
-      const diff = Math.max(0, round2(sent - rec))
+      const rec = item.receptionItems.reduce((sum, reception) => sum + reception.receivedQuantity.toNumber(), 0)
       const unit = item.unit.name
       const crop = item.crop.name
 
-      const u = byUnit.get(unit) ?? { unit, shipped: 0, received: 0, difference: 0 }
+      const u = byUnit.get(unit) ?? { unit, shipped: 0, received: 0 }
       u.shipped += sent
       u.received += rec
-      u.difference += diff
       byUnit.set(unit, u)
 
       const cuKey = `${crop}||${unit}`
-      const cu = byCropUnit.get(cuKey) ?? { crop, unit, shipped: 0, received: 0, difference: 0 }
+      const cu = byCropUnit.get(cuKey) ?? { crop, unit, shipped: 0, received: 0 }
       cu.shipped += sent
       cu.received += rec
-      cu.difference += diff
       byCropUnit.set(cuKey, cu)
 
       itemNotes.push(`${crop}: ${fmtNum(sent, unit)}`)
-      if (diff > 0) diffNotes.push(`${crop}: ${fmtNum(diff, unit)}`)
     }
 
-    if (status !== 'RECEIVED') {
-      attentionRows.push({
-        code: s.code,
-        date: s.date.toISOString().slice(0, 10),
-        status: shipmentStatusLabels[status],
-        itemsSummary: itemNotes.join(' · '),
-        pendingSummary: diffNotes.length ? diffNotes.join(' · ') : 'Sin saldo pendiente',
-      })
-    }
+    shipmentRows.push({
+      code: s.code,
+      date: s.date.toISOString().slice(0, 10),
+      status: shipmentStatusLabels[hasReceipt ? 'RECEIVED' : 'IN_TRANSIT'],
+      itemsSummary: itemNotes.join(' · '),
+    })
   }
 
   return {
@@ -548,134 +526,7 @@ async function queryShipmentsReceptionsData(from: string, to: string, cropId: st
     counts,
     byUnit: [...byUnit.values()].toSorted((a, b) => a.unit.localeCompare(b.unit, 'es')),
     byCropUnit: [...byCropUnit.values()].toSorted((a, b) => a.unit.localeCompare(b.unit, 'es') || b.shipped - a.shipped),
-    attentionRows,
-  }
-}
-
-async function queryMarketSalesData(from: string, to: string, cropId: string | null, unitId: string | null) {
-  const { dateStart, dateEndExclusive } = ecuadorDateRangeToUtc(from, to)
-
-  const whereBase: Prisma.MarketSaleWhereInput = {
-    date: { gte: dateStart, lt: dateEndExclusive },
-    receptionItem: {
-      deletedAt: null,
-      reception: { deletedAt: null, shipment: { deletedAt: null, status: { not: 'CANCELLED' } } },
-      shipmentItem: {
-        deletedAt: null,
-        ...(cropId ? { cropId } : {}),
-      },
-      ...(unitId ? { OR: [{ saleUnitId: unitId }, { saleUnitId: null, shipmentItem: { unitId } }] } : {}),
-    },
-  }
-
-  const [activeSales, cancelledCount] = await Promise.all([
-    prisma.marketSale.findMany({
-      where: { ...whereBase, cancelledAt: null },
-      include: {
-        receptionItem: {
-          select: {
-            saleUnitCost: true,
-            saleUnit: { select: { name: true } },
-            shipmentItem: {
-              select: {
-                estimatedUnitPrice: true,
-                crop: { select: { name: true } },
-                variety: { select: { name: true } },
-                unit: { select: { name: true } },
-              },
-            },
-          },
-        },
-      },
-      orderBy: { date: 'asc' },
-    }),
-    prisma.marketSale.count({
-      where: { ...whereBase, cancelledAt: { not: null } },
-    }),
-  ])
-
-  let totalSalesUsd = new Prisma.Decimal(0)
-  let grossProfit = new Prisma.Decimal(0)
-  let missingCostCount = 0
-
-  const byUnit = new Map<string, { unit: string; quantity: number; totalUsd: number; count: number }>()
-  const byProduct = new Map<string, {
-    product: string
-    unit: string
-    quantity: number
-    totalUsd: number
-    grossProfitUsd: number | null
-    costCoveredCount: number
-    count: number
-  }>()
-  const byBucket = new Map<string, { bucket: string; totalUsd: number; count: number }>()
-
-  const useDaily = from.slice(0, 7) === to.slice(0, 7)
-  const bucketOf = (d: Date) => (useDaily ? d.toISOString().slice(0, 10) : d.toISOString().slice(0, 7))
-
-  for (const sale of activeSales) {
-    const si = sale.receptionItem.shipmentItem
-    const unit = sale.receptionItem.saleUnit?.name ?? si.unit.name
-    const unitCost = sale.receptionItem.saleUnitCost ?? si.estimatedUnitPrice
-    const productLabel = [si.crop.name, si.variety?.name].filter(Boolean).join(' · ')
-    const qty = sale.quantity.toNumber()
-    const total = sale.total.toNumber()
-
-    totalSalesUsd = totalSalesUsd.plus(sale.total)
-
-    let saleProfit: number | null = null
-    if (unitCost && unitCost.gt(0)) {
-      const p = sale.total.minus(unitCost.mul(sale.quantity).toDecimalPlaces(2))
-      grossProfit = grossProfit.plus(p)
-      saleProfit = p.toNumber()
-    } else {
-      missingCostCount += 1
-    }
-
-    const u = byUnit.get(unit) ?? { unit, quantity: 0, totalUsd: 0, count: 0 }
-    u.quantity += qty
-    u.totalUsd += total
-    u.count += 1
-    byUnit.set(unit, u)
-
-    const pKey = `${productLabel}||${unit}`
-    const pe = byProduct.get(pKey) ?? {
-      product: productLabel,
-      unit,
-      quantity: 0,
-      totalUsd: 0,
-      grossProfitUsd: null,
-      costCoveredCount: 0,
-      count: 0,
-    }
-    pe.quantity += qty
-    pe.totalUsd += total
-    pe.count += 1
-    if (saleProfit !== null) {
-      pe.grossProfitUsd = round2((pe.grossProfitUsd ?? 0) + saleProfit)
-      pe.costCoveredCount += 1
-    }
-    byProduct.set(pKey, pe)
-
-    const bucket = bucketOf(sale.date)
-    const b = byBucket.get(bucket) ?? { bucket, totalUsd: 0, count: 0 }
-    b.totalUsd += total
-    b.count += 1
-    byBucket.set(bucket, b)
-  }
-
-  const hasCoveredProfit = activeSales.length > missingCostCount
-
-  return {
-    hasData: activeSales.length > 0 || cancelledCount > 0,
-    totalSalesUsd: totalSalesUsd.toNumber(),
-    salesCount: activeSales.length,
-    cancelledCount,
-    grossProfitUsd: hasCoveredProfit ? grossProfit.toNumber() : null,
-    missingCostCount,
-    byUnit: [...byUnit.values()].toSorted((a, b) => a.unit.localeCompare(b.unit, 'es')),
-    byProduct: [...byProduct.values()].toSorted((a, b) => b.totalUsd - a.totalUsd),
-    byBucket: [...byBucket.values()].toSorted((a, b) => a.bucket.localeCompare(b.bucket)),
+    shipmentRows,
   }
 }
 
@@ -1010,42 +861,35 @@ export async function buildReportPayload(params: {
     const data = await queryShipmentsReceptionsData(params.from, params.to, filters.cropId, filters.unitId)
     const kpis: ReportKpiCard[] = [
       { label: 'Despachos activos', value: String(data.counts.total), detail: data.counts.cancelled > 0 ? `${data.counts.cancelled} cancelados excluidos` : 'Sin cancelaciones' },
-      { label: 'Recibidos completos', value: String(data.counts.received), detail: 'Sin saldo pendiente' },
-      { label: 'Pendientes / parciales', value: String(data.counts.pending + data.counts.partial), detail: `${data.counts.pending} en tránsito · ${data.counts.partial} parciales` },
-      { label: 'Cerrados con diferencias', value: String(data.counts.withDifferences), detail: 'Requieren revisión operativa' },
+      { label: 'Despachos con recepción registrada', value: String(data.counts.withReceipt) },
     ]
 
     const charts: ReportChart[] = data.byUnit.length > 0
       ? [{
-          title: 'Cantidades despachadas vs recibidas por unidad',
+          title: 'Cantidades despachadas y recibidas por unidad',
           unit: 'por unidad',
           kind: 'bar',
           labels: data.byUnit.map((u) => u.unit),
           series: [
             { label: 'Despachado', color: 'blue', values: data.byUnit.map((u) => round2(u.shipped)) },
             { label: 'Recibido', color: 'green', values: data.byUnit.map((u) => round2(u.received)) },
-            { label: 'Diferencia', color: 'amber', values: data.byUnit.map((u) => round2(u.difference)) },
           ],
         }]
       : []
 
     const tables: ReportTable[] = [
       {
-        title: 'Balance de despachos y recepciones por unidad',
+        title: 'Registro de despachos y recepciones por unidad',
         subtitle: 'Incluye los despachos del período y sus recepciones confirmadas hasta la fecha final, por unidad de origen.',
         columns: [
           { key: 'unit', label: 'Unidad' },
           { key: 'shipped', label: 'Despachado', align: 'right' },
           { key: 'received', label: 'Recibido', align: 'right' },
-          { key: 'difference', label: 'Diferencia', align: 'right' },
-          { key: 'fulfillment', label: '% recibido', align: 'right' },
         ],
         rows: data.byUnit.map((u) => ({
           unit: u.unit,
           shipped: fmtNum(u.shipped),
           received: fmtNum(u.received),
-          difference: fmtNum(u.difference),
-          fulfillment: u.shipped > 0 ? `${numFmt.format(round2((u.received / u.shipped) * 100))}%` : '—',
         })),
         emptyMessage: 'Sin despachos activos en el período.',
       },
@@ -1056,28 +900,25 @@ export async function buildReportPayload(params: {
           { key: 'unit', label: 'Unidad' },
           { key: 'shipped', label: 'Despachado', align: 'right' },
           { key: 'received', label: 'Recibido', align: 'right' },
-          { key: 'difference', label: 'Diferencia', align: 'right' },
         ],
         rows: data.byCropUnit.map((c) => ({
           crop: c.crop,
           unit: c.unit,
           shipped: fmtNum(c.shipped),
           received: fmtNum(c.received),
-          difference: fmtNum(c.difference),
         })),
         emptyMessage: 'Sin líneas de despacho en el período.',
       },
       {
-        title: 'Despachos pendientes, parciales o cerrados con diferencias',
+        title: 'Detalle de despachos del período',
         columns: [
           { key: 'code', label: 'Código' },
           { key: 'date', label: 'Fecha' },
           { key: 'status', label: 'Estado' },
           { key: 'itemsSummary', label: 'Enviado' },
-          { key: 'pendingSummary', label: 'Saldo / Diferencia' },
         ],
-        rows: data.attentionRows,
-        emptyMessage: 'Todos los despachos activos del período fueron recibidos completos.',
+        rows: data.shipmentRows,
+        emptyMessage: 'Sin despachos activos en el período.',
       },
     ]
 
@@ -1086,7 +927,6 @@ export async function buildReportPayload(params: {
       comparable: prev.comparable,
       comparisonReason: prev.reason,
       shipmentCounts: data.counts,
-      shipmentsByUnit: data.byUnit,
       hasMultipleUnits: data.byUnit.length > 1,
     })
 
@@ -1101,116 +941,12 @@ export async function buildReportPayload(params: {
     }
   }
 
-  // 4. REPORTE COMERCIAL DE AGRO MARKET
-  if (params.type === 'MARKET_SALES') {
-    const [curr, prevMarket] = await Promise.all([
-      queryMarketSalesData(params.from, params.to, filters.cropId, filters.unitId),
-      prev.comparable ? queryMarketSalesData(prev.from, prev.to, filters.cropId, filters.unitId) : null,
-    ])
-
-    const deltaSales = prev.comparable ? safePercentChange(curr.totalSalesUsd, prevMarket?.totalSalesUsd ?? null) : null
-    const kpis: ReportKpiCard[] = [
-      { label: 'Total vendido', value: fmtUsd(curr.totalSalesUsd), detail: `${curr.salesCount} ventas activas`, delta: deltaSales },
-      {
-        label: 'Ganancia bruta estimada',
-        value: fmtUsd(curr.grossProfitUsd),
-        detail: curr.missingCostCount > 0 ? `${curr.missingCostCount} ventas sin precio de referencia` : 'Cobertura completa de costo de referencia',
-      },
-      { label: 'Ventas registradas', value: String(curr.salesCount), detail: curr.cancelledCount > 0 ? `${curr.cancelledCount} anuladas excluidas` : 'Sin anulaciones' },
-      { label: 'Ticket promedio', value: curr.salesCount > 0 ? fmtUsd(curr.totalSalesUsd / curr.salesCount) : '—', detail: `${curr.byProduct.length} productos comercializados` },
-    ]
-
-    const charts: ReportChart[] = curr.byBucket.length > 0
-      ? [{
-          title: 'Evolución comercial de Agro Market (USD)',
-          unit: 'USD',
-          kind: curr.byBucket.length <= 2 ? 'bar' : 'line',
-          labels: curr.byBucket.map((b) => b.bucket),
-          series: [
-            { label: 'Ventas (USD)', color: 'green', values: curr.byBucket.map((b) => round2(b.totalUsd)) },
-          ],
-        }]
-      : []
-
-    const tables: ReportTable[] = [
-      {
-        title: 'Volumen comercializado por unidad de medida',
-        subtitle: 'Las cantidades físicas se presentan por unidad sin combinar unidades incompatibles.',
-        columns: [
-          { key: 'unit', label: 'Unidad' },
-          { key: 'count', label: 'Ventas', align: 'right' },
-          { key: 'quantity', label: 'Cantidad vendida', align: 'right' },
-          { key: 'totalUsd', label: 'Monto (USD)', align: 'right' },
-        ],
-        rows: curr.byUnit.map((u) => ({
-          unit: u.unit,
-          count: u.count,
-          quantity: fmtNum(u.quantity),
-          totalUsd: fmtUsd(u.totalUsd),
-        })),
-        emptyMessage: 'Sin ventas registradas en este período.',
-      },
-      {
-        title: 'Ventas por producto',
-        columns: [
-          { key: 'product', label: 'Producto' },
-          { key: 'unit', label: 'Unidad' },
-          { key: 'count', label: 'Ventas', align: 'right' },
-          { key: 'quantity', label: 'Cantidad', align: 'right' },
-          { key: 'totalUsd', label: 'Total vendido', align: 'right' },
-          { key: 'grossProfitUsd', label: 'Ganancia bruta est.', align: 'right' },
-          { key: 'costCoverage', label: 'Ventas con costo', align: 'right' },
-        ],
-        rows: curr.byProduct.map((p) => ({
-          product: p.product,
-          unit: p.unit,
-          count: p.count,
-          quantity: fmtNum(p.quantity),
-          totalUsd: fmtUsd(p.totalUsd),
-          grossProfitUsd: fmtUsd(p.grossProfitUsd),
-          costCoverage: `${p.costCoveredCount} de ${p.count}`,
-        })),
-        emptyMessage: 'Sin ventas por producto en este período.',
-      },
-    ]
-
-    const insights = buildDeterministicInsights({
-      periodLabel,
-      comparable: prev.comparable,
-      comparisonReason: prev.reason,
-      market: {
-        totalSalesUsd: curr.totalSalesUsd,
-        salesCount: curr.salesCount,
-        cancelledCount: curr.cancelledCount,
-        grossProfitUsd: curr.grossProfitUsd,
-        missingCostCount: curr.missingCostCount,
-        previousTotalSalesUsd: prev.comparable ? (prevMarket?.totalSalesUsd ?? null) : undefined,
-        byUnit: curr.byUnit,
-        topProduct: curr.byProduct[0] ? { label: curr.byProduct[0].product, totalUsd: curr.byProduct[0].totalUsd } : null,
-      },
-      hasMultipleUnits: curr.byUnit.length > 1,
-    })
-
-    return {
-      ...basePayload,
-      hasData: curr.hasData,
-      kpis,
-      charts,
-      tables,
-      observations: insights.observations,
-      limitations: insights.limitations,
-    }
-  }
-
-  // 5 & 6. REPORTE CONSOLIDADO DE PRODUCTIVIDAD / IMPACTO Y REPORTE SEMANAL OPERATIVO
-  const [currProd, prevProd, currCosts, prevCosts, currShip, currMarket, prevMarket] = await Promise.all([
+  const [currProd, prevProd, currCosts, prevCosts, currShip] = await Promise.all([
     queryProductionData(params.from, params.to, filters.cropId, filters.unitId),
     prev.comparable ? queryProductionData(prev.from, prev.to, filters.cropId, filters.unitId) : null,
     queryCostsData(params.from, params.to, filters.cropId),
     prev.comparable ? queryCostsData(prev.from, prev.to, filters.cropId) : null,
     queryShipmentsReceptionsData(params.from, params.to, filters.cropId, filters.unitId),
-    queryMarketSalesData(params.from, params.to, filters.cropId, filters.unitId),
-    prev.comparable ? queryMarketSalesData(prev.from, prev.to, filters.cropId, filters.unitId) : null,
   ])
 
   // Reutiliza el motor oficial productionAnalytics() para estacionalidad y previsiones en reportes consolidados
@@ -1291,33 +1027,15 @@ export async function buildReportPayload(params: {
       delta: prev.comparable ? safePercentChange(currCosts.totalUsd, prevCosts?.totalUsd ?? null) : null,
     },
     {
-      label: 'Despachos a Agro Market',
+      label: 'Despachos de Lodana',
       value: String(currShip.counts.total),
-      detail: `${currShip.counts.received} completos · ${currShip.counts.pending + currShip.counts.partial} pendientes · ${currShip.counts.withDifferences} con dif.`,
-    },
-    {
-      label: 'Ventas Agro Market',
-      value: fmtUsd(currMarket.totalSalesUsd),
-      detail: currMarket.grossProfitUsd !== null
-        ? `Ganancia bruta est.: ${fmtUsd(currMarket.grossProfitUsd)}`
-        : `${currMarket.salesCount} ventas activas`,
-      delta: prev.comparable ? safePercentChange(currMarket.totalSalesUsd, prevMarket?.totalSalesUsd ?? null) : null,
+      detail: `${currShip.counts.withReceipt} con recepción registrada`,
     },
   ]
 
   const charts: ReportChart[] = [
     ...buildProductionCharts(currProd.byBucketUnit).slice(0, 2),
   ]
-  if (currMarket.byBucket.length > 0) {
-    charts.push({
-      title: 'Evolución comercial en Agro Market (USD)',
-      unit: 'USD',
-      kind: currMarket.byBucket.length <= 2 ? 'bar' : 'line',
-      labels: currMarket.byBucket.map((b) => b.bucket),
-      series: [{ label: 'Ventas USD', color: 'purple', values: currMarket.byBucket.map((b) => round2(b.totalUsd)) }],
-    })
-  }
-
   const tables: ReportTable[] = [
     {
       title: 'Producción y mermas por unidad de medida',
@@ -1359,20 +1077,18 @@ export async function buildReportPayload(params: {
       emptyMessage: 'Sin registros por cultivo en el período.',
     },
     {
-      title: 'Trazabilidad logística (Despachos vs Recepciones por unidad)',
+      title: 'Despachos y recepciones registradas por unidad',
       columns: [
         { key: 'unit', label: 'Unidad' },
         { key: 'shipped', label: 'Despachado', align: 'right' },
         { key: 'received', label: 'Recibido', align: 'right' },
-        { key: 'difference', label: 'Diferencia', align: 'right' },
       ],
       rows: currShip.byUnit.map((s) => ({
         unit: s.unit,
         shipped: fmtNum(s.shipped),
         received: fmtNum(s.received),
-        difference: fmtNum(s.difference),
       })),
-      emptyMessage: 'Sin despachos hacia Agro Market en el período.',
+      emptyMessage: 'Sin despachos registrados en el período.',
     },
     {
       title: 'Resumen de costos por categoría',
@@ -1388,30 +1104,11 @@ export async function buildReportPayload(params: {
       })),
       emptyMessage: 'Sin costos registrados en el período.',
     },
-    {
-      title: 'Desempeño comercial en Agro Market (Top productos)',
-      columns: [
-        { key: 'product', label: 'Producto' },
-        { key: 'unit', label: 'Unidad' },
-        { key: 'quantity', label: 'Cantidad vendida', align: 'right' },
-        { key: 'totalUsd', label: 'Total vendido', align: 'right' },
-        { key: 'grossProfitUsd', label: 'Ganancia bruta est.', align: 'right' },
-      ],
-      rows: currMarket.byProduct.slice(0, 15).map((p) => ({
-        product: p.product,
-        unit: p.unit,
-        quantity: fmtNum(p.quantity),
-        totalUsd: fmtUsd(p.totalUsd),
-        grossProfitUsd: fmtUsd(p.grossProfitUsd),
-      })),
-      emptyMessage: 'Sin ventas activas en Agro Market durante el período.',
-    },
   ]
 
   const allUnitsCount = new Set([
     ...currProd.byUnit.map((u) => u.unit),
     ...currShip.byUnit.map((u) => u.unit),
-    ...currMarket.byUnit.map((u) => u.unit),
   ]).size
 
   const insights = buildDeterministicInsights({
@@ -1429,24 +1126,13 @@ export async function buildReportPayload(params: {
       topCategory: currCosts.byCategory[0] ? { name: currCosts.byCategory[0].category, amountUsd: currCosts.byCategory[0].amountUsd } : null,
     },
     shipmentCounts: currShip.counts,
-    shipmentsByUnit: currShip.byUnit,
-    market: {
-      totalSalesUsd: currMarket.totalSalesUsd,
-      salesCount: currMarket.salesCount,
-      cancelledCount: currMarket.cancelledCount,
-      grossProfitUsd: currMarket.grossProfitUsd,
-      missingCostCount: currMarket.missingCostCount,
-      previousTotalSalesUsd: prev.comparable ? (prevMarket?.totalSalesUsd ?? null) : undefined,
-      byUnit: currMarket.byUnit,
-      topProduct: currMarket.byProduct[0] ? { label: currMarket.byProduct[0].product, totalUsd: currMarket.byProduct[0].totalUsd } : null,
-    },
     analyticsSeries: analyticsInsightInput,
     hasMultipleUnits: allUnitsCount > 1,
   })
 
   return {
     ...basePayload,
-    hasData: currProd.hasData || currCosts.hasData || currShip.hasData || currMarket.hasData,
+    hasData: currProd.hasData || currCosts.hasData || currShip.hasData,
     kpis,
     charts,
     tables,

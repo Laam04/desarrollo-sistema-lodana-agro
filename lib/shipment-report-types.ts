@@ -78,11 +78,3 @@ export type ShipmentReportDto = ShipmentReportSummaryDto & {
     status: string
   }
 }
-
-export const DISCREPANCY_REASON_PRESETS = [
-  'Llegó menos cantidad de la despachada',
-  'Producto dañado o en mal estado en transporte',
-  'Faltaron bultos, cajas o sacos en la entrega',
-  'Diferencia de peso o conteo al recibir',
-  'Entrega parcial pendiente de completar',
-] as const

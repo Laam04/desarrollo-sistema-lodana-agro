@@ -12,7 +12,7 @@ function shiftMonthLocal(month: string, offset: number): string {
   return new Date(Date.UTC(year, num - 1 + offset, 1)).toISOString().slice(0, 7)
 }
 
-function isValidIsoDayLocal(day: string): boolean {
+export function isValidIsoDay(day: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
   const year = Number(day.slice(0, 4))
   if (year < 2000 || year > 2100) return false
@@ -63,14 +63,14 @@ export function monthBoundaries(month: string): { from: string; to: string; labe
 }
 
 export function isFullCalendarMonthRange(from: string, to: string): boolean {
-  if (!isValidIsoDayLocal(from) || !isValidIsoDayLocal(to) || from > to) return false
+  if (!isValidIsoDay(from) || !isValidIsoDay(to) || from > to) return false
   if (!from.endsWith('-01')) return false
   const expectedTo = monthBoundaries(to.slice(0, 7)).to
   return to === expectedTo
 }
 
 export function formatIsoDayShort(isoDay: string): string {
-  if (!isValidIsoDayLocal(isoDay)) return isoDay
+  if (!isValidIsoDay(isoDay)) return isoDay
   return shortDayFormatter.format(new Date(`${isoDay}T00:00:00.000Z`))
 }
 
@@ -243,7 +243,7 @@ export function buildAutomaticDedupeKey(type: 'WEEKLY_OPERATIONAL' | 'CONSOLIDAT
 }
 
 export function validateReportDateRange(from: string, to: string): { ok: true } | { ok: false; error: string } {
-  if (!isValidIsoDayLocal(from) || !isValidIsoDayLocal(to)) {
+  if (!isValidIsoDay(from) || !isValidIsoDay(to)) {
     return { ok: false, error: 'Indica fechas válidas en formato AAAA-MM-DD entre 2000 y 2100.' }
   }
   if (from > to) {
@@ -253,4 +253,13 @@ export function validateReportDateRange(from: string, to: string): { ok: true } 
     return { ok: false, error: 'El rango máximo permitido por reporte es de 5 años.' }
   }
   return { ok: true }
+}
+
+export function calendarWeek(day: string) {
+  const safeDay = isValidIsoDay(day) ? day : ecuadorToday()
+  const start = new Date(safeDay + 'T00:00:00Z')
+  start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7)
+  const end = new Date(start)
+  end.setUTCDate(end.getUTCDate() + 6)
+  return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) }
 }

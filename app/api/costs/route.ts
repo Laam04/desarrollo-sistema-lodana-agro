@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { isRecord, ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { isRecord, ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { historyQuery } from '@/lib/production-history'
 import { cleanName, normalizeCatalogName, parseDate, parseDecimal, parsePositiveDecimal } from '@/lib/production-validation'
 import { cleanReceiptImageName, defaultReceiptFileName, parseReceiptImageDataUrl } from '@/lib/receipt-image'
@@ -93,7 +93,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request, 2 * 1024 * 1024)
     const id = typeof body.id === 'string' ? body.id : ''
     const date = parseDate(body.date)
@@ -236,7 +236,7 @@ export function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await readBody(request)
     if (typeof id !== 'string' || !id) throw new ProductionError('Indica el costo que quieres eliminar.')
     const result = await runSerializable(async (tx) => {

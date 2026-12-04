@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, CircleHelp, Leaf, PackageCheck, ShoppingBasket, TrendingDown, Truck, Wheat, type LucideIcon } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, BarChart3, CalendarDays, CircleHelp, Leaf, PackageCheck, TrendingDown, Truck, Wheat, type LucideIcon } from 'lucide-react'
 import useSWR from 'swr'
 import { productionFetch } from '@/lib/production-client'
 import { forecastMinimum, monthDistance, monthsBetween, shiftMonth, type AnalyticsReport, type AnalyticsSeries, type Metric, type MonthRange } from '@/lib/analytics-model'
@@ -19,7 +19,7 @@ const metricCards: { key: Metric; title: string; icon: LucideIcon }[] = [
   { key: 'useful', title: 'Producción útil', icon: Leaf },
   { key: 'losses', title: 'Mermas registradas', icon: TrendingDown },
   { key: 'shipped', title: 'Cantidad enviada', icon: Truck },
-  { key: 'received', title: 'Recibida por Agro Market', icon: PackageCheck },
+  { key: 'received', title: 'Recepción histórica', icon: PackageCheck },
   { key: 'harvestCount', title: 'Cosechas registradas', icon: BarChart3 },
 ]
 
@@ -266,7 +266,7 @@ export function AnalyticsDashboard({ publicView = false }: { publicView?: boolea
     ? { ...data, period: { ...data.period, to: shiftMonth(data.period.to, -1) }, previous: { ...data.previous, from: shiftMonth(data.previous.from, 1) } }
     : data
   const highlights = !publicView && closedReport && closedReport.period.from <= closedReport.period.to
-    ? ([['harvested', 'producción cosechada'], ['useful', 'producción útil'], ['losses', 'merma registrada'], ['sold', 'cantidad vendida']] as const).map(([metric, subject]) => {
+    ? ([['harvested', 'producción cosechada'], ['useful', 'producción útil'], ['losses', 'merma registrada']] as const).map(([metric, subject]) => {
         const current = total(filtered, metric, closedReport.period)
         return { metric, subject, current, previous: comparablePrevious(filtered, metric, closedReport, current) }
       })
@@ -331,7 +331,7 @@ export function AnalyticsDashboard({ publicView = false }: { publicView?: boolea
         <BrandLoader
           variant="section"
           message="Cargando estadísticas…"
-          subtitle="Procesando series de producción y comercialización"
+          subtitle="Procesando series de producción y despachos"
         />
       )}
       {isValidating && data && <p role="status" className="text-sm text-muted-foreground">Actualizando estadísticas…</p>}
@@ -412,12 +412,10 @@ function AnalysisSections({ report, series, filtered, chooseChart, yearCompariso
   const point = new Map(series.monthly.map((row) => [row.month, row]))
   const values = (key: Metric, offset = 0) => months.map((month) => point.get(offset ? shiftMonth(month, offset) : month)?.[key] ?? null)
   const yearValues = values('harvested', -12)
-  const yearSales = values('sold', -12)
-  const hasYear = [...yearValues, ...yearSales].some((value) => value !== null)
+  const hasYear = yearValues.some((value) => value !== null)
   const quantity = (key: Metric) => total([series], key, report.period)
   const shipped = quantity('shipped')
   const received = quantity('received')
-  const sold = quantity('sold')
   const comparableFlows = (first: Metric, second: Metric) => !report.publicView || months.every((month) =>
     (point.get(month)?.[first] !== undefined) === (point.get(month)?.[second] !== undefined),
   )
@@ -487,33 +485,14 @@ function AnalysisSections({ report, series, filtered, chooseChart, yearCompariso
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <AnalyticsChart label="Envíos y recepciones mensuales" unit={series.unit} months={months} lines={[
             { label: 'Enviada por Lodana', color: 'green', values: values('shipped') },
-            { label: 'Recibida por Agro Market', color: 'blue', values: values('received') },
+            { label: 'Recepción histórica', color: 'blue', values: values('received') },
           ]} />
           <div className="grid content-start gap-3">
             <QuantityList unit={series.unit} rows={[
               { label: 'Enviada', value: shipped }, { label: 'Recibida', value: received },
               { label: 'Enviada menos recibida', value: shipped !== null && received !== null && comparableFlows('shipped', 'received') ? shipped - received : null },
             ]} />
-            <p className="text-xs leading-5 text-muted-foreground">El envío cuenta en el mes de despacho y la recepción en el mes de llegada. La diferencia puede incluir entregas parciales, pendientes o registradas en otro mes.</p>
-          </div>
-        </div>
-      </InfoPanel>
-
-      <InfoPanel title="Actividad comercial de Agro Market" icon={ShoppingBasket} note={caption}>
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <AnalyticsChart label="Recepciones y ventas mensuales de Agro Market" unit={series.unit} months={months} lines={[
-            { label: 'Recibida', color: 'blue', values: values('received') },
-            { label: 'Vendida', color: 'green', values: values('sold') },
-            ...(yearComparison && yearSales.some((value) => value !== null) ? [{ label: 'Vendida · año anterior', color: 'gray' as const, values: yearSales, dashed: true }] : []),
-          ]} />
-          <div className="grid content-start gap-3">
-            <QuantityList unit={series.unit} rows={[
-              { label: 'Recibida', value: received }, { label: 'Vendida', value: sold },
-              { label: 'Recibida menos vendida', value: received !== null && sold !== null && comparableFlows('received', 'sold') ? received - sold : null },
-            ]} />
-            <p className="text-xs leading-5 text-muted-foreground">Las ventas pueden proceder de recepciones de otros meses o de productos cuya presentación se convirtió a otra unidad al vender. La diferencia resume los movimientos registrados en la unidad seleccionada.</p>
-            <h4 className="text-sm font-semibold">Productos con mayor volumen vendido</h4>
-            <Ranking items={ranking(filtered, 'sold', report.period).slice(0, 8)} unit={series.unit} />
+            <p className="text-xs leading-5 text-muted-foreground">El envío se cuenta en el mes de despacho y cada recepción registrada en su mes de llegada.</p>
           </div>
         </div>
       </InfoPanel>

@@ -1,10 +1,9 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { isRecord, ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { isRecord, ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { activeHarvest, committedStock } from '@/lib/production-stock'
 import { cleanName, normalizeCatalogName, parseSurface } from '@/lib/production-validation'
-import { receivableStatuses } from '@/lib/shipment-status'
 import { moveToTrash, retireIfExpired } from '@/lib/trash'
 
 const cropInclude = {
@@ -147,17 +146,6 @@ async function validateUnit(tx: Prisma.TransactionClient, unitId: string | null)
 }
 
 async function assertNoOpenCropDependencies(tx: Prisma.TransactionClient, cropId: string, forDelete: boolean) {
-  if (await tx.shipmentItem.count({
-    where: { cropId, deletedAt: null, shipment: { deletedAt: null, status: { in: receivableStatuses } } },
-  })) {
-    throw new ProductionError(
-      forDelete
-        ? 'No puedes eliminar un cultivo con envíos en tránsito o con recepción pendiente.'
-        : 'No puedes desactivar un cultivo con envíos en tránsito o con recepción pendiente.',
-      409,
-    )
-  }
-
   if (forDelete) {
     const [activeHarvestCount, activeShipmentCount, activeCostCount] = await Promise.all([
       tx.harvest.count({ where: { ...activeHarvest, cropId } }),
@@ -206,7 +194,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request)
     const id = typeof body.id === 'string' ? body.id : ''
     if (update && !id) throw new ProductionError('Indica el cultivo que quieres modificar.')
@@ -294,7 +282,7 @@ export function PATCH(request: Request) { return save(request, true) }
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id, confirmName } = await readBody(request)
     if (typeof id !== 'string' || !id || typeof confirmName !== 'string') {
       throw new ProductionError('Indica el cultivo y escribe su nombre para confirmar.')

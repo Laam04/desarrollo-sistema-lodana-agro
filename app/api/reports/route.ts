@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import {
   buildReportPayload,
   extractReportSummary,
@@ -18,15 +18,15 @@ export async function GET(request: Request) {
   try {
     const actor = await requireProfile(['queries', 'admin'])
     const params = new URL(request.url).searchParams
-    const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1)
+    const page = Math.min(10000, Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1))
     const pageSize = Math.min(50, Math.max(5, Number.parseInt(params.get('pageSize') ?? '20', 10) || 20))
     const type = params.get('type')?.trim() || undefined
     const trigger = params.get('trigger')?.trim() || undefined
     const status = params.get('status')?.trim() || undefined
-    const q = params.get('q')?.trim() || undefined
+    const q = params.get('q')?.trim().slice(0, 120) || undefined
 
     const where: Prisma.GeneratedReportWhereInput = {}
-    if (type && isReportType(type)) where.type = type
+    if (isReportType(type) || type === 'MARKET_SALES') where.type = type
     if (trigger === 'AUTOMATIC' || trigger === 'MANUAL') where.trigger = trigger
     if (status === 'READY' || status === 'FAILED' || status === 'GENERATING') where.status = status
     if (q) {
@@ -116,7 +116,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const actor = await requireProfile(['queries', 'admin'])
+    const { actor } = await requireSession(['queries', 'admin'])
     const body = await readBody(request, 32 * 1024)
 
     const type = body.type

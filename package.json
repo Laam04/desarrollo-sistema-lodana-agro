@@ -56,5 +56,12 @@
     "tailwindcss": "^4.3.3",
     "typescript": "5.7.3"
   },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.1"
+    }
+  },
   "packageManager": "pnpm@12.3.4"
 }

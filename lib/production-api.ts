@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
+import { cache } from 'react'
 import { prisma } from '@/lib/prisma'
 import { parseSession, profileCookie, type Profile } from '@/lib/profile-session'
+import type { AccountProfile } from '@/lib/account-profile'
 
 export class ProductionError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -17,8 +20,8 @@ const errorHeaders = {
 } as const
 
 export async function readBody(request: Request, maxBytes = 256 * 1024): Promise<Record<string, unknown>> {
-  const contentType = request.headers.get('content-type')
-  if (contentType && !contentType.toLowerCase().includes('application/json')) {
+  const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  if (contentType !== 'application/json') {
     throw new ProductionError('El tipo de contenido debe ser application/json.', 415)
   }
   const declaredLength = Number(request.headers.get('content-length'))
@@ -63,49 +66,61 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export async function currentSession() {
+export const currentSession = cache(async () => {
   const token = (await cookies()).get(profileCookie)?.value
   const parsed = parseSession(token)
   if (!parsed) return null
-  const [record, accessConfig] = await Promise.all([
-    prisma.profileSession.findUnique({
-      where: { jti: parsed.jti },
-      select: { profile: true, revokedAt: true, expiresAt: true },
-    }),
-    parsed.profile === 'admin'
-      ? null
-      : prisma.profileAccessConfig.findUnique({
-          where: { profile: parsed.profile },
-          select: { enabled: true },
-        }),
-  ])
+  const record = await prisma.profileSession.findUnique({
+    where: { jti: parsed.jti },
+    select: {
+      profile: true, revokedAt: true, expiresAt: true, createdAt: true,
+      user: { select: { id: true, username: true, fullName: true, jobTitle: true, active: true, role: true } },
+    },
+  })
   if (!record || record.revokedAt || record.expiresAt <= new Date() || record.profile !== parsed.profile) {
     return null
   }
-  if (accessConfig && !accessConfig.enabled) {
-    return null
+  if (record.user) {
+    if (!record.user.active || record.user.role !== record.profile) return null
+  } else {
+    if (parsed.profile !== 'admin') return null
+    const bootstrap = await prisma.profileAccessConfig.findUnique({
+      where: { profile: 'admin' }, select: { enabled: true },
+    })
+    if (bootstrap?.enabled === false) return null
   }
-  return parsed
-}
-
-export async function currentActor(): Promise<Profile | null> {
-  return (await currentSession())?.profile ?? null
-}
+  const account: AccountProfile = {
+    name: record.user?.fullName ?? 'Acceso administrativo inicial',
+    username: record.user?.username,
+    jobTitle: record.user?.jobTitle,
+    role: parsed.profile,
+    signedInAt: record.createdAt.toISOString(),
+    expiresAt: record.expiresAt.toISOString(),
+  }
+  return { ...parsed, user: record.user, actor: record.user ? `@${record.user.username}` : 'admin', account }
+})
 
 export async function requireProfile(allowed: readonly Profile[]): Promise<Profile> {
-  const actor = await currentActor()
-  if (!actor) throw new ProductionError('Inicia sesión para continuar.', 401)
-  if (!allowed.includes(actor)) throw new ProductionError('El perfil no tiene acceso a esta operación.', 403)
-  return actor
+  return (await requireSession(allowed)).profile
+}
+
+export async function requireSession(allowed: readonly Profile[]) {
+  const session = await currentSession()
+  if (!session) throw new ProductionError('Inicia sesión para continuar.', 401)
+  if (session.profile !== 'admin' && !allowed.includes(session.profile)) {
+    throw new ProductionError('El perfil no tiene acceso a esta operación.', 403)
+  }
+  return session
 }
 
 export function clientIpKey(request: Request): string {
-  const vercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
-  const cfIp = request.headers.get('cf-connecting-ip')?.trim()
-  const realIp = request.headers.get('x-real-ip')?.trim()
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  const raw = vercelIp || cfIp || realIp || forwarded || 'local'
-  return createHash('sha256').update(raw).digest('hex').slice(0, 24)
+  const header = process.env.VERCEL === '1'
+    ? 'x-vercel-forwarded-for'
+    : process.env.LODANA_CLIENT_IP_HEADER?.trim().toLowerCase()
+  const address = header && /^[a-z0-9-]+$/.test(header)
+    ? request.headers.get(header)?.split(',')[0]?.trim()
+    : undefined
+  return createHash('sha256').update(address && isIP(address) ? address : 'local').digest('hex').slice(0, 24)
 }
 
 export function productionError(error: unknown, fallback: string) {

@@ -1,6 +1,6 @@
 export function cleanName(value: unknown): string {
   return typeof value === 'string'
-    ? value.trim().replace(/\s+/g, ' ')
+    ? value.normalize('NFC').trim().replace(/\s+/g, ' ')
     : ''
 }
 
@@ -17,13 +17,13 @@ export function parsePositiveDecimal(value: unknown): number | null {
 }
 
 export function parseSurface(value: unknown): number | null {
-  return value === 0 || (typeof value === 'string' && /^0{1,10}(?:\.0{1,2})?$/.test(value.trim()))
+  return value === 0 || (typeof value === 'string' && /^0{1,10}(?:[.,]0{1,2})?$/.test(value.trim()))
     ? 0 : parsePositiveDecimal(value)
 }
 
 export function parseDecimal(value: unknown, digits: number, places: number): number | null {
   if (typeof value !== 'number' && typeof value !== 'string') return null
-  const text = String(value).trim()
+  const text = String(value).trim().replace(',', '.')
   if (!new RegExp(`^\\d{1,${digits}}(?:\\.\\d{1,${places}})?$`).test(text)) return null
   const parsed = Number(text)
   return parsed > 0 ? parsed : null

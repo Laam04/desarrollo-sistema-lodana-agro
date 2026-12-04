@@ -7,8 +7,8 @@ import { ThemeProvider } from '@/components/theme-provider'
 
 
 export const metadata: Metadata = {
-  title: 'Lodana Agro | Selección de perfil',
-  description: 'Sistema de gestión de producción agrícola para Lodana y Agro Market.',
+  title: 'Lodana Agro | Producción agrícola',
+  description: 'Sistema de gestión de producción agrícola de la Finca Experimental Lodana.',
   icons: {
     icon: [
       {

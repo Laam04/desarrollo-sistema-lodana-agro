@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { cleanName, normalizeCatalogName, parseSurface } from '@/lib/production-validation'
 import { retireIfExpired } from '@/lib/trash'
 
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request)
     const id = typeof body.id === 'string' ? body.id : ''
     const name = cleanName(body.name)
@@ -79,7 +79,7 @@ export function PATCH(request: Request) { return save(request, true) }
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await readBody(request)
     if (typeof id !== 'string' || !id) throw new ProductionError('Indica el área que quieres desactivar.')
     await runSerializable(async (tx) => {

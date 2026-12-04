@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { Building2, Clock, Play, Save } from 'lucide-react'
 import { productionFetch } from '@/lib/production-client'
-import { MarketError, marketUi } from '@/components/market-ui'
+import { WorkspaceError, workspaceUi } from '@/components/workspace-ui'
 
 type SettingsResponse = {
   institution: {
@@ -76,9 +76,9 @@ export function AdminSettingsPanel() {
     }
   }
 
-  if (error) return <MarketError message={error.message} retry={() => mutate()} />
+  if (error) return <WorkspaceError message={error.message} retry={() => mutate()} />
   if (isLoading || !form) {
-    return <div className={`${marketUi.panel} p-6 text-sm text-muted-foreground`}>Cargando configuración general…</div>
+    return <div className={`${workspaceUi.panel} p-6 text-sm text-muted-foreground`}>Cargando configuración general…</div>
   }
 
   return (
@@ -96,8 +96,8 @@ export function AdminSettingsPanel() {
         </div>
       )}
 
-      <section className={marketUi.panel}>
-        <div className={marketUi.header}>
+      <section className={workspaceUi.panel}>
+        <div className={workspaceUi.header}>
           <div className="flex items-center gap-2">
             <Building2 className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" />
             <h3 className="text-base font-semibold">Identidad institucional para reportes</h3>
@@ -114,7 +114,7 @@ export function AdminSettingsPanel() {
               maxLength={80}
               value={form.institution.organizationName}
               onChange={(e) => setForm({ ...form, institution: { ...form.institution, organizationName: e.target.value } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
           </label>
           <label className="grid gap-1 text-sm">
@@ -124,7 +124,7 @@ export function AdminSettingsPanel() {
               maxLength={140}
               value={form.institution.universityName}
               onChange={(e) => setForm({ ...form, institution: { ...form.institution, universityName: e.target.value } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
           </label>
           <label className="grid gap-1 text-sm">
@@ -134,17 +134,17 @@ export function AdminSettingsPanel() {
               maxLength={100}
               value={form.institution.farmName}
               onChange={(e) => setForm({ ...form, institution: { ...form.institution, farmName: e.target.value } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
           </label>
           <label className="grid gap-1 text-sm">
-            <span className="font-medium">Unidad comercial</span>
+            <span className="font-medium">Destino de entregas históricas</span>
             <input
               required
               maxLength={100}
               value={form.institution.marketName}
               onChange={(e) => setForm({ ...form, institution: { ...form.institution, marketName: e.target.value } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
           </label>
           <label className="grid gap-1 text-sm sm:col-span-2">
@@ -153,14 +153,14 @@ export function AdminSettingsPanel() {
               maxLength={100}
               value={form.institution.location}
               onChange={(e) => setForm({ ...form, institution: { ...form.institution, location: e.target.value } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
           </label>
         </div>
       </section>
 
-      <section className={marketUi.panel}>
-        <div className={marketUi.header}>
+      <section className={workspaceUi.panel}>
+        <div className={workspaceUi.header}>
           <div className="flex items-center gap-2">
             <Clock className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" />
             <h3 className="text-base font-semibold">Parámetros de generación automática de reportes</h3>
@@ -204,7 +204,7 @@ export function AdminSettingsPanel() {
               max={26}
               value={form.reporting.maxBackfillWeeks}
               onChange={(e) => setForm({ ...form, reporting: { ...form.reporting, maxBackfillWeeks: Number(e.target.value) } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
             <span className="text-xs text-muted-foreground">Semanas cerradas pasadas que el sistema recupera si el servidor estuvo apagado.</span>
           </label>
@@ -217,7 +217,7 @@ export function AdminSettingsPanel() {
               max={24}
               value={form.reporting.maxBackfillMonths}
               onChange={(e) => setForm({ ...form, reporting: { ...form.reporting, maxBackfillMonths: Number(e.target.value) } })}
-              className={marketUi.input}
+              className={workspaceUi.input}
             />
             <span className="text-xs text-muted-foreground">Meses calendario cerrados evaluados al ejecutar la recuperación automática.</span>
           </label>
@@ -238,12 +238,12 @@ export function AdminSettingsPanel() {
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button type="button" onClick={runPendingAutomation} disabled={runningAuto} className={marketUi.button}>
+        <button type="button" onClick={runPendingAutomation} disabled={runningAuto} className={workspaceUi.button}>
           <Play className="size-4" />
           {runningAuto ? 'Ejecutando recuperación…' : 'Verificar y generar períodos pendientes ahora'}
         </button>
 
-        <button type="submit" disabled={saving} className={marketUi.primary}>
+        <button type="submit" disabled={saving} className={workspaceUi.primary}>
           <Save className="size-4" />
           {saving ? 'Guardando…' : 'Guardar configuración'}
         </button>

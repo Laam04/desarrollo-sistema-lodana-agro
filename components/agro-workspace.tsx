@@ -2,28 +2,22 @@
 
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { useTheme } from 'next-themes'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ChevronRight,
   Home,
-  LogOut,
   Menu,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Repeat,
-  Sun,
+  UserRound,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import { FacivitecHorizontal, FacivitecMark } from '@/components/brand-logo'
-import {
-  hideBrandTransition,
-  triggerBrandTransition,
-} from '@/components/route-transition-overlay'
-import { productionFetch } from '@/lib/production-client'
+import { AccountDialog } from '@/components/access/account-dialog'
+import { ThemeToggle } from '@/components/theme-toggle'
+import type { AccountProfile } from '@/lib/account-profile'
 
 /* ───────────────────────── Datos ───────────────────────── */
 
@@ -43,144 +37,27 @@ const ui = {
     'rounded-xl p-2 text-muted-foreground transition hover:bg-[#e9f1ea] hover:text-foreground focus:outline-none focus:ring-2 focus:ring-[#b8d8bf] dark:hover:bg-[#223027]',
 }
 
-/* ───────────────────── Diálogo de confirmación ───────────────────── */
-
-type ConfirmState = {
-  kind: 'logout' | 'switch'
-  title: string
-  description: string
-  confirmLabel: string
-} | null
-
-function ConfirmDialog({
-  state,
-  onCancel,
-  onConfirm,
-  busy,
-  error,
-}: {
-  state: NonNullable<ConfirmState>
-  onCancel: () => void
-  onConfirm: () => void
-  busy: boolean
-  error: string
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = dialogRef.current
-    dialog?.showModal()
-    return () => dialog?.close()
-  }, [])
-
-  const isSwitch = state.kind === 'switch'
-  const ActionIcon = isSwitch ? Repeat : LogOut
-
-  return (
-    <dialog
-      ref={dialogRef}
-      role="alertdialog"
-      aria-labelledby="ws-confirm-title"
-      aria-describedby="ws-confirm-desc"
-      className="m-auto w-[calc(100%-2rem)] max-w-md bg-transparent p-0 text-foreground backdrop:bg-black/55 backdrop:backdrop-blur-sm"
-      onCancel={(event) => { event.preventDefault(); if (!busy) onCancel() }}
-      onClick={(event) => { if (event.target === event.currentTarget && !busy) onCancel() }}
-    >
-      <div className="relative overflow-hidden rounded-3xl border border-[#d5e3d7] bg-white shadow-[0_24px_60px_rgba(16,32,24,0.22)] dark:border-[#2a3b31] dark:bg-[#141d18] dark:shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
-        {/* Línea superior sutil de marca FACIVITEC (verde → índigo) */}
-        <div
-          aria-hidden
-          className="h-1 w-full bg-gradient-to-r from-[#079341] via-[#2c6048] to-[#2a2361] dark:from-[#1acc72] dark:via-[#2c6048] dark:to-[#8b95f6]"
-        />
-
-        <div className="p-6">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3.5">
-              <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-[#cfe0d2] bg-[#eef6f0] text-[#1f5e42] dark:border-[#2d4537] dark:bg-[#1b2d23] dark:text-[#8fd1a6]">
-                <ActionIcon className="size-5" aria-hidden />
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#2c6048] dark:text-[#8fd1a6]">
-                  Lodana Agro
-                </p>
-                <h4 id="ws-confirm-title" className="mt-0.5 text-lg font-bold tracking-tight text-foreground">
-                  {state.title}
-                </h4>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={busy}
-              aria-label="Cerrar ventana"
-              onClick={onCancel}
-              className="rounded-xl p-2 text-muted-foreground transition hover:bg-[#eef5ef] hover:text-foreground disabled:opacity-50 dark:hover:bg-[#223027]"
-            >
-              <X className="size-4.5" aria-hidden />
-            </button>
-          </div>
-
-          <p
-            id="ws-confirm-desc"
-            className="mt-4 text-sm leading-6 text-muted-foreground"
-          >
-            {state.description}
-          </p>
-
-          {error && (
-            <p role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
-              {error}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-col-reverse gap-2.5 border-t border-[#e3ece4] bg-[#f7fbf8] px-6 py-4 dark:border-[#243229] dark:bg-[#101713] sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            autoFocus
-            disabled={busy}
-            onClick={onCancel}
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#cfdcd1] bg-white px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-[#eef5ef] disabled:opacity-60 dark:border-[#34453a] dark:bg-[#18211c] dark:hover:bg-[#223027]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#2c6048] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#234d39] focus:outline-none focus:ring-2 focus:ring-[#b8d8bf] disabled:opacity-60"
-          >
-            <ActionIcon className="size-4" aria-hidden />
-            {busy ? (isSwitch ? 'Cambiando…' : 'Cerrando…') : state.confirmLabel}
-          </button>
-        </div>
-      </div>
-    </dialog>
-  )
-}
-
 /* ───────────────────── Componente principal ───────────────────── */
 
 const SIDEBAR_STORAGE_KEY = 'lodana-sidebar-collapsed'
 
 export function AgroWorkspace({
-  title, path, sections, renderSection, headerExtra, sidebarExtra, mobileDock, hideHero = false,
+  title, path, sections, renderSection, account, headerExtra, sidebarExtra, mobileDock, hideHero = false,
 }: {
   title: string
   path: string
   sections: readonly [Section, ...Section[]]
   renderSection: (sectionId: string) => ReactNode
+  account: AccountProfile
   headerExtra?: ReactNode
   sidebarExtra?: ReactNode
   mobileDock?: ReactNode
   hideHero?: boolean
 }) {
   const params = useSearchParams()
-  const { resolvedTheme, setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktopCollapsed, setDesktopCollapsed] = useState(false)
-  const [confirm, setConfirm] = useState<ConfirmState>(null)
-  const [leaving, setLeaving] = useState(false)
-  const [leaveError, setLeaveError] = useState('')
+  const [showAccount, setShowAccount] = useState(false)
   const closeMenu = useRef<HTMLButtonElement>(null)
 
   const current = sections.find((item) => item.id === params.get('seccion')) ?? sections[0]
@@ -231,56 +108,6 @@ export function AgroWorkspace({
     }
   }, [mobileOpen])
 
-  function leave(config: { kind: 'logout' | 'switch'; title: string; description: string; label: string }) {
-    setMobileOpen(false)
-    setLeaveError('')
-    setConfirm({
-      kind: config.kind,
-      title: config.title,
-      description: config.description,
-      confirmLabel: config.label,
-    })
-  }
-
-  async function confirmLeave() {
-    if (leaving) return
-    const pendingConfirm = confirm
-    const transitionLabel =
-      pendingConfirm?.kind === 'switch'
-        ? 'Cambiando de perfil…'
-        : 'Cerrando sesión…'
-    setLeaving(true)
-    setLeaveError('')
-    setConfirm(null)
-    triggerBrandTransition(transitionLabel)
-    try {
-      await productionFetch('/api/profile-logout', { method: 'POST' })
-      window.location.replace('/')
-    } catch (error) {
-      hideBrandTransition()
-      setConfirm(pendingConfirm)
-      setLeaveError(error instanceof Error ? error.message : 'No se pudo cerrar la sesión.')
-      setLeaving(false)
-    }
-  }
-
-  function requestSwitchProfile() {
-    leave({
-      kind: 'switch',
-      title: 'Cambiar de perfil',
-      description: 'Saldrás de este espacio de trabajo para elegir otro perfil en la portada.',
-      label: 'Cambiar de perfil',
-    })
-  }
-
-  function requestLogout() {
-    leave({
-      kind: 'logout',
-      title: 'Cerrar sesión',
-      description: 'Se cerrará tu sesión actual en este espacio de trabajo y volverás al inicio.',
-      label: 'Cerrar sesión',
-    })
-  }
 
   return (
     <div className="min-h-screen bg-[#f4f7f3] text-[#20302b] dark:bg-[#0f1512] dark:text-[#edf2ed]">
@@ -331,15 +158,6 @@ export function AgroWorkspace({
             <PanelLeftClose className="size-5" />
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={requestSwitchProfile}
-          className="mt-7 flex items-center gap-2.5 rounded-xl border border-dashed border-[#cfdcd1] px-3 py-2.5 text-sm text-muted-foreground transition hover:border-[#2c6048] hover:bg-[#eef5ef] hover:text-foreground dark:border-[#34453a] dark:hover:bg-[#223027]"
-        >
-          <Repeat className="size-4" />
-          Cambiar de perfil
-        </button>
 
         {sidebarExtra && <div className="mt-3">{sidebarExtra}</div>}
 
@@ -500,28 +318,14 @@ export function AgroWorkspace({
 
           <div className="flex items-center gap-2">
             {headerExtra}
-            <button
-              type="button"
-              onClick={() => setTheme(resolvedTheme === 'dark' || resolvedTheme === 'custom' ? 'light' : 'dark')}
-              className={ui.iconBtn}
-              title="Alternar tema"
-            >
-              <Moon aria-hidden="true" className="size-5 dark:hidden" />
-              <Sun aria-hidden="true" className="hidden size-5 dark:block" />
-              <span className="sr-only dark:hidden">Activar modo oscuro</span>
-              <span className="sr-only hidden dark:block">Activar modo claro</span>
-            </button>
-            <button
-              type="button"
-              onClick={requestLogout}
-              className={ui.iconBtn}
-              aria-label="Cerrar sesión"
-              title="Cerrar sesión"
-            >
-              <LogOut className="size-5" />
+            <ThemeToggle className={ui.iconBtn} />
+            <button type="button" onClick={() => setShowAccount(true)} className={`${ui.iconBtn} flex min-h-10 items-center gap-2`} title="Mi perfil" aria-label="Mi perfil" aria-haspopup="dialog">
+              <UserRound className="size-5 shrink-0" aria-hidden="true" />
+              <span className="hidden max-w-40 truncate text-sm sm:inline">{account.name}</span>
             </button>
           </div>
         </header>
+        {showAccount && <AccountDialog account={account} onClose={() => setShowAccount(false)} />}
 
         <main className={`mx-auto max-w-[1400px] px-4 py-5 sm:px-8 sm:py-7 lg:px-10 ${mobileDock ? 'pb-28 lg:pb-10' : ''}`}>
           {/* Encabezado de sección */}
@@ -565,9 +369,6 @@ export function AgroWorkspace({
 
       {mobileDock}
 
-      {confirm && (
-        <ConfirmDialog state={confirm} onCancel={() => setConfirm(null)} onConfirm={confirmLeave} busy={leaving} error={leaveError} />
-      )}
     </div>
   )
 }

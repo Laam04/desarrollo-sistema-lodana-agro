@@ -12,22 +12,20 @@ import {
   LayoutDashboard,
   Settings,
   ShieldCheck,
-  Store,
   Trash2,
   Truck,
   Wheat,
 } from 'lucide-react'
+import type { AccountProfile } from '@/lib/account-profile'
 import { AgroWorkspace } from '@/components/agro-workspace'
 import { BrandLoader } from '@/components/brand-loader'
-import { AdminAccessPanel } from '@/components/admin-access'
-import { AdminAuditPanel } from '@/components/admin-audit'
-import { AdminOperationsPanel } from '@/components/admin-operations'
-import { AdminSettingsPanel } from '@/components/admin-settings'
-import { MarketError, marketUi } from '@/components/market-ui'
-import { MarketStockAlertBell } from '@/components/market-stock-alerts'
-import { LodanaDiscrepancyInbox, ShipmentReportModal } from '@/components/shipment-report-modal'
+import { AdminUsersPanel } from '@/components/admin/users'
+import { AdminAuditPanel } from '@/components/admin/audit'
+import { AdminOperationsPanel } from '@/components/admin/operations'
+import { AdminSettingsPanel } from '@/components/admin/settings'
+import { WorkspaceError, workspaceUi } from '@/components/workspace-ui'
 import { productionFetch } from '@/lib/production-client'
-import { units, usd } from '@/lib/market-data'
+import { units } from '@/lib/production-format'
 
 type OverviewResponse = {
   generatedAt: string
@@ -38,17 +36,11 @@ type OverviewResponse = {
     harvests: { total: number; last30Days: number; activeLosses: number }
     costs: { currentMonthUsd: number; currentMonthCount: number }
     shipments: {
-      pending: number
-      partial: number
-      received: number
-      withDifferences: number
-      cancelled: number
-      unreadDiscrepancyReports?: number
-      totalShipmentReports?: number
+      active: number
+      totalShipmentReports: number
     }
-    market: { sales30dUsd: number; sales30dCount: number; cancelled30dCount: number }
     trash: { recoverable: number }
-    security: { totalProfiles: number; disabledProfiles: number; activeSessions: number; lockedClients: number }
+    security: { disabledUsers: number; activeSessions: number; lockedClients: number }
     reports: {
       total: number
       automatic: number
@@ -81,9 +73,8 @@ const dtFmt = new Intl.DateTimeFormat('es-EC', {
 
 function AdminOverviewSection() {
   const { data, error, isLoading, mutate } = useSWR<OverviewResponse>('/api/admin/overview', productionFetch)
-  const [reportModal, setReportModal] = useState<{ shipmentId: string; reportId?: string | null } | null>(null)
 
-  if (error) return <MarketError message={error.message} retry={() => mutate()} />
+  if (error) return <WorkspaceError message={error.message} retry={() => mutate()} />
   if (isLoading || !data) {
     return (
       <BrandLoader
@@ -109,16 +100,10 @@ function AdminOverviewSection() {
       icon: Activity,
     },
     {
-      label: 'Despachos por atender',
-      value: String(kpis.shipments.pending + kpis.shipments.partial),
-      detail: `${kpis.shipments.pending} en tránsito · ${kpis.shipments.partial} parciales · ${kpis.shipments.withDifferences} con dif.${(kpis.shipments.unreadDiscrepancyReports ?? 0) > 0 ? ` · ${kpis.shipments.unreadDiscrepancyReports} informe(s) sin revisar` : ''}`,
+      label: 'Despachos registrados',
+      value: String(kpis.shipments.active),
+      detail: `${kpis.shipments.totalShipmentReports} informes de despacho`,
       icon: Truck,
-    },
-    {
-      label: 'Ventas Agro Market (30d)',
-      value: usd(kpis.market.sales30dUsd),
-      detail: `${kpis.market.sales30dCount} activas · ${kpis.market.cancelled30dCount} anuladas`,
-      icon: Store,
     },
     {
       label: 'Reportes automáticos',
@@ -136,15 +121,11 @@ function AdminOverviewSection() {
 
   return (
     <div className="grid gap-6">
-      <LodanaDiscrepancyInbox
-        compact
-        onOpenReport={(shipmentId, reportId) => setReportModal({ shipmentId, reportId })}
-      />
 
       {/* Tarjetas KPI de supervisión */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {cards.map(({ label, value, detail, icon: Icon }) => (
-          <article key={label} className={`${marketUi.panel} p-5`}>
+          <article key={label} className={`${workspaceUi.panel} p-5`}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-medium text-muted-foreground">{label}</p>
@@ -160,8 +141,8 @@ function AdminOverviewSection() {
       </section>
 
       {/* Estado de módulos + accesos directos */}
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <h3 className="text-base font-semibold">Estado general y acceso a módulos</h3>
           <span className="text-xs text-muted-foreground">Fecha operativa (Ecuador): {data.ecuadorDate}</span>
         </div>
@@ -188,8 +169,8 @@ function AdminOverviewSection() {
       </section>
 
       {/* Actividad reciente */}
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <div className="flex items-center gap-2">
             <BarChart3 className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" />
             <h3 className="text-base font-semibold">Actividad reciente del sistema</h3>
@@ -204,7 +185,7 @@ function AdminOverviewSection() {
           ) : (
             <table className="w-full text-sm">
               <thead>
-                <tr className={marketUi.tableHead}>
+                <tr className={workspaceUi.tableHead}>
                   <th className="px-3 py-2">Fecha y hora</th>
                   <th className="px-3 py-2">Perfil</th>
                   <th className="px-3 py-2">Acción</th>
@@ -214,7 +195,7 @@ function AdminOverviewSection() {
               </thead>
               <tbody>
                 {data.recentActivity.map((item) => (
-                  <tr key={item.id} className={marketUi.row}>
+                  <tr key={item.id} className={workspaceUi.row}>
                     <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{dtFmt.format(new Date(item.createdAt))}</td>
                     <td className="px-3 py-2 font-medium">{item.actorLabel}</td>
                     <td className="px-3 py-2 font-mono text-xs">{item.action}</td>
@@ -228,13 +209,6 @@ function AdminOverviewSection() {
         </div>
       </section>
 
-      <ShipmentReportModal
-        shipmentId={reportModal?.shipmentId ?? null}
-        initialReportId={reportModal?.reportId}
-        canAcknowledge
-        onClose={() => setReportModal(null)}
-        onAcknowledged={() => void mutate()}
-      />
     </div>
   )
 }
@@ -252,21 +226,21 @@ const sections = [
     label: 'Operaciones',
     icon: Truck,
     title: 'Supervisión de operaciones e integridad',
-    description: 'Control de despachos pendientes, diferencias de entrega, operaciones anuladas, papelera y verificaciones de integridad.',
+    description: 'Consulta de despachos, operaciones anuladas, papelera y verificaciones de integridad.',
   },
   {
     id: 'accesos',
-    label: 'Accesos y perfiles',
+    label: 'Usuarios y sesiones',
     icon: ShieldCheck,
-    title: 'Gestión de acceso y perfiles',
-    description: 'Administra el estado de habilitación, actualización segura de PIN, sesiones activas y bloqueos por intentos fallidos.',
+    title: 'Gestión de usuarios y sesiones',
+    description: 'Registra cuentas, asigna roles y administra PIN, sesiones e intentos de acceso.',
   },
   {
     id: 'auditoria',
     label: 'Auditoría',
     icon: FileSearch,
     title: 'Registro de auditoría',
-    description: 'Consulta inmutable de operaciones registradas por entidad, perfil y fecha.',
+    description: 'Consulta inmutable de operaciones registradas por entidad, usuario y fecha.',
   },
   {
     id: 'configuracion',
@@ -279,20 +253,20 @@ const sections = [
 
 function renderSection(active: string) {
   if (active === 'operaciones') return <AdminOperationsPanel />
-  if (active === 'accesos') return <AdminAccessPanel />
+  if (active === 'accesos') return <AdminUsersPanel />
   if (active === 'auditoria') return <AdminAuditPanel />
   if (active === 'configuracion') return <AdminSettingsPanel />
   return <AdminOverviewSection />
 }
 
-export function AdminWorkspace() {
+export function AdminWorkspace({ account }: { account: AccountProfile }) {
   return (
     <AgroWorkspace
+      account={account}
       title="Administración"
       path="/administracion"
       sections={sections}
       renderSection={renderSection}
-      headerExtra={<MarketStockAlertBell />}
     />
   )
 }

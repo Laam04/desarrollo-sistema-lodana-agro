@@ -9,8 +9,9 @@ import {
   isMonthBucket,
   shiftMonth,
 } from '../lib/analytics-model.ts'
-import { normalizeCatalogName, parseDate } from '../lib/production-validation.ts'
-import { cents, decimalInput, isValidIsoDay, marketWeek, markupPercent, salesValue, suggestRetailSalePrice } from '../lib/market-data.ts'
+import { normalizeCatalogName, parseDate, parsePositiveDecimal } from '../lib/production-validation.ts'
+import { cents, decimalInput } from '../lib/production-format.ts'
+import { calendarWeek, isValidIsoDay } from '../lib/report-periods.ts'
 import { createSession, parseSession, readSession } from '../lib/profile-session.ts'
 
 test('parseDate acota fechas al rango 2000-2100 y rechaza años inválidos', () => {
@@ -21,37 +22,19 @@ test('parseDate acota fechas al rango 2000-2100 y rechaza años inválidos', () 
   assert.ok(parseDate('2026-11-19') instanceof Date)
 })
 
-test('marketWeek valida entradas mal formadas sin lanzar RangeError', () => {
+test('calendarWeek valida entradas mal formadas sin lanzar RangeError', () => {
   assert.equal(isValidIsoDay('9999-12-31'), false)
   assert.equal(isValidIsoDay('no-es-fecha'), false)
-  assert.deepEqual(marketWeek('2026-11-19'), { from: '2026-11-16', to: '2026-11-22' })
-  const fallback = marketWeek('fecha-invalida')
+  assert.deepEqual(calendarWeek('2026-11-19'), { from: '2026-11-16', to: '2026-11-22' })
+  const fallback = calendarWeek('fecha-invalida')
   assert.match(fallback.from, /^\d{4}-\d{2}-\d{2}$/)
   assert.match(fallback.to, /^\d{4}-\d{2}-\d{2}$/)
 })
 
-test('cents, salesValue y markupPercent evitan errores de punto flotante', () => {
+test('las cantidades de producción se convierten a centésimas exactas', () => {
   assert.equal(cents('1.15'), 115)
   assert.equal(cents('19.99'), 1999)
-  assert.equal(salesValue('1.15', '0.10'), 0.12)
-  assert.equal(markupPercent('8.50', '6.50'), 30.77)
-  assert.equal(markupPercent('10.00', '0'), null)
-})
-
-test('suggestRetailSalePrice usa la referencia de recepción y el costo de producción', () => {
-  assert.deepEqual(
-    suggestRetailSalePrice('6.00', '7.20'),
-    { price: '7.20', reason: 'referencia anotada en recepción' },
-  )
-  assert.deepEqual(
-    suggestRetailSalePrice('7.00', '7.20'),
-    { price: '8.05', reason: 'costo de producción + 15%' },
-  )
-  assert.deepEqual(
-    suggestRetailSalePrice('10.00', null),
-    { price: '11.50', reason: 'costo de producción + 15%' },
-  )
-  assert.equal(suggestRetailSalePrice(null, null), null)
+  assert.equal(cents('1.001'), null)
 })
 
 test('buildForecast descarta meses futuros y deduplica meses repetidos', () => {
@@ -135,11 +118,8 @@ test('formatChartAxisLabel y formatChartDetailLabel soportan meses, días y etiq
 test('decimalInput y normalizeCatalogName soportan coma decimal ecuatoriana y tildes', () => {
   assert.equal(decimalInput(' 1,50 '), '1.50')
   assert.equal(cents('1,50'), 150)
-  assert.equal(salesValue('2,5', '1,20'), 3)
-  assert.deepEqual(suggestRetailSalePrice('2,00', '2,10'), {
-    price: '2.30',
-    reason: 'costo de producción + 15%',
-  })
+  assert.equal(parsePositiveDecimal('1,50'), 1.5)
+  assert.equal(parsePositiveDecimal('1.234,56'), null)
   assert.equal(normalizeCatalogName('Logística'), normalizeCatalogName('logistica'))
   assert.equal(normalizeCatalogName('Daño por lluvia'), normalizeCatalogName('dano por lluvia'))
 })

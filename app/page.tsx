@@ -1,5 +1,5 @@
-import { ProfileSelector } from '@/components/profile-selector'
+import { SignIn } from '@/components/access/sign-in'
 
 export default function Page() {
-  return <ProfileSelector />
+  return <SignIn />
 }

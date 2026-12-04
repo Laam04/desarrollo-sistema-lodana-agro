@@ -10,7 +10,7 @@ type RouteContext = { params: Promise<{ id: string }> }
 
 export async function GET(request: Request, { params }: RouteContext) {
   try {
-    await requireProfile(['production', 'reception', 'admin'])
+    await requireProfile(['production', 'admin'])
     const { id } = await params
     const inline = new URL(request.url).searchParams.get('inline') === '1'
 

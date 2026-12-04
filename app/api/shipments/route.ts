@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { historyQuery } from '@/lib/production-history'
 import { matchesShipmentDraft, saveShipment, serializeShipment, shipmentDraft, shipmentSelect } from '@/lib/shipments'
 
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const draft = shipmentDraft(await readBody(request, 2 * 1024 * 1024), true)
     try {
       const { shipment, created } = await runSerializable((tx) => saveShipment(tx, draft, actor))

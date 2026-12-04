@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
 import { cleanName, normalizeCatalogName } from '@/lib/production-validation'
 import { retireIfExpired } from '@/lib/trash'
 
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id, name: input, active } = await readBody(request)
     const name = cleanName(input)
     if (!name || name.length > 120 || (update && (typeof id !== 'string' || !id))) {

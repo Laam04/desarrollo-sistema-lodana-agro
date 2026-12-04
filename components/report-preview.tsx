@@ -2,7 +2,7 @@
 
 import { AlertCircle, ArrowDownRight, ArrowUpRight, CalendarDays, FileSpreadsheet, FileText, Info, Sparkles } from 'lucide-react'
 import { AnalyticsChart } from '@/components/analytics-chart'
-import { marketUi } from '@/components/market-ui'
+import { workspaceUi } from '@/components/workspace-ui'
 import type { ReportPayload } from '@/lib/report-generator'
 
 const numFmt = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 2 })
@@ -41,7 +41,7 @@ export function ReportPreview({
   return (
     <div className="grid gap-5">
       {/* Encabezado institucional del informe */}
-      <section className={`${marketUi.panel} overflow-hidden`}>
+      <section className={`${workspaceUi.panel} overflow-hidden`}>
         <div className="bg-[#2c6048] px-5 py-5 text-white dark:bg-[#204534]">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -127,7 +127,7 @@ export function ReportPreview({
       )}
 
       {payload.observations.length > 0 && (
-        <section className={`${marketUi.panel} p-5`}>
+        <section className={`${workspaceUi.panel} p-5`}>
           <h4 className="flex items-center gap-2 text-sm font-semibold">
             <Sparkles className="size-4 text-[#2c6048] dark:text-[#a8d5b3]" aria-hidden />
             Observaciones del período
@@ -147,7 +147,7 @@ export function ReportPreview({
       {payload.kpis.length > 0 && (
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {payload.kpis.map((kpi) => (
-            <article key={kpi.label} className={`${marketUi.panel} p-4`}>
+            <article key={kpi.label} className={`${workspaceUi.panel} p-4`}>
               <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
               <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{kpi.value}</p>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -172,7 +172,7 @@ export function ReportPreview({
       {payload.charts.length > 0 && (
         <section className="grid gap-4">
           {payload.charts.map((chart) => (
-            <div key={chart.title} className={`${marketUi.panel} p-4 sm:p-5`}>
+            <div key={chart.title} className={`${workspaceUi.panel} p-4 sm:p-5`}>
               <h4 className="mb-3 text-sm font-semibold">{chart.title}</h4>
               <AnalyticsChart
                 label={chart.title}
@@ -191,8 +191,8 @@ export function ReportPreview({
 
       {/* Tablas del informe */}
       {payload.tables.map((table) => (
-        <section key={table.title} className={marketUi.panel}>
-          <div className={marketUi.header}>
+        <section key={table.title} className={workspaceUi.panel}>
+          <div className={workspaceUi.header}>
             <h4 className="text-sm font-semibold sm:text-base">{table.title}</h4>
             {table.subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{table.subtitle}</p>}
           </div>
@@ -202,7 +202,7 @@ export function ReportPreview({
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className={marketUi.tableHead}>
+                  <tr className={workspaceUi.tableHead}>
                     {table.columns.map((col) => (
                       <th key={col.key} className={`px-3 py-2 ${col.align === 'right' ? 'text-right' : 'text-left'}`}>
                         {col.label}
@@ -212,7 +212,7 @@ export function ReportPreview({
                 </thead>
                 <tbody>
                   {table.rows.map((row, idx) => (
-                    <tr key={idx} className={marketUi.row}>
+                    <tr key={idx} className={workspaceUi.row}>
                       {table.columns.map((col) => (
                         <td
                           key={col.key}
@@ -233,8 +233,8 @@ export function ReportPreview({
       {/* Estacionalidad y previsiones (Reporte consolidado) */}
       {payload.type === 'CONSOLIDATED_IMPACT' && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <section className={marketUi.panel}>
-            <div className={marketUi.header}>
+          <section className={workspaceUi.panel}>
+            <div className={workspaceUi.header}>
               <h4 className="text-sm font-semibold">Comportamiento estacional</h4>
               <p className="mt-0.5 text-xs text-muted-foreground">Exige al menos 2 años calendario completos con consistencia interanual.</p>
             </div>
@@ -261,8 +261,8 @@ export function ReportPreview({
             </div>
           </section>
 
-          <section className={marketUi.panel}>
-            <div className={marketUi.header}>
+          <section className={workspaceUi.panel}>
+            <div className={workspaceUi.header}>
               <h4 className="text-sm font-semibold">Previsiones de producción (6 meses)</h4>
               <p className="mt-0.5 text-xs text-muted-foreground">Exige 24 meses calendario cerrados consecutivos por cultivo y unidad.</p>
             </div>
@@ -301,7 +301,7 @@ export function ReportPreview({
       )}
 
       {payload.limitations.length > 0 && (
-        <section className={`${marketUi.panel} p-5`}>
+        <section className={`${workspaceUi.panel} p-5`}>
           <div className="flex items-center gap-2">
             <AlertCircle className="size-4 text-amber-700 dark:text-amber-300" />
             <h4 className="text-sm font-semibold">Limitaciones y alcance metodológico</h4>

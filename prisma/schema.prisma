@@ -478,12 +478,33 @@ model ProfileLoginAttempt {
 model ProfileSession {
   jti       String    @id
   profile   String
+  userId    String?
   expiresAt DateTime  @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
 
+  user AppUser? @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
   @@index([profile, revokedAt])
   @@index([expiresAt])
+}
+
+model AppUser {
+  id          String    @id @default(cuid())
+  username    String    @unique
+  fullName    String
+  jobTitle    String
+  role        String    // The single active administrator is enforced by the single_administrator migration.
+  pinHash     String
+  active      Boolean   @default(true)
+  lastLoginAt DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  sessions ProfileSession[]
+
+  @@index([role, active])
 }
 
 model ProfileAccessConfig {

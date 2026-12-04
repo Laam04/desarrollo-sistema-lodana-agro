@@ -15,18 +15,19 @@ import {
   Save,
   Shield,
 } from 'lucide-react'
+import type { AccountProfile } from '@/lib/account-profile'
 import { AgroWorkspace } from '@/components/agro-workspace'
 import { BrandLoader } from '@/components/brand-loader'
 import { navigateWithTransition } from '@/components/route-transition-overlay'
 import { ReportPreview } from '@/components/report-preview'
-import { MarketError, MarketPagination, marketUi } from '@/components/market-ui'
+import { WorkspaceError, WorkspacePagination, workspaceUi } from '@/components/workspace-ui'
 import { productionFetch } from '@/lib/production-client'
 import { lastClosedMonth, lastClosedWeek } from '@/lib/report-periods'
 import type { ReportPayload, ReportType } from '@/lib/report-generator'
 
 type ReportListItem = {
   id: string
-  type: ReportType
+  type: ReportType | 'MARKET_SALES'
   title: string
   trigger: 'AUTOMATIC' | 'MANUAL'
   cadence: 'WEEKLY' | 'MONTHLY' | 'CUSTOM'
@@ -105,17 +106,12 @@ const reportTypeOptions: { id: ReportType; label: string; desc: string }[] = [
   {
     id: 'SHIPMENTS_RECEPTIONS',
     label: 'Despachos y recepciones',
-    desc: 'Balance enviado vs recibido, diferencias de entrega y despachos pendientes o parciales.',
-  },
-  {
-    id: 'MARKET_SALES',
-    label: 'Comercial de Agro Market',
-    desc: 'Total vendido, ventas por producto, cantidades por unidad y ganancia bruta estimada.',
+    desc: 'Cantidades despachadas por cultivo y unidad, con recepciones históricas registradas.',
   },
   {
     id: 'WEEKLY_OPERATIONAL',
-    label: 'Semanal de producción y comercialización',
-    desc: 'Resumen operativo de lunes a domingo de producción, envíos y ventas de Agro Market.',
+    label: 'Semanal de producción',
+    desc: 'Resumen operativo de lunes a domingo de producción, costos y despachos.',
   },
 ]
 
@@ -255,8 +251,8 @@ function ReportsGeneratorSection({ data, onRefresh }: { data: ReportsIndexRespon
 
   return (
     <div className="grid gap-6">
-      <section className={marketUi.panel}>
-        <div className={marketUi.header}>
+      <section className={workspaceUi.panel}>
+        <div className={workspaceUi.header}>
           <h3 className="text-base font-semibold">Parámetros del reporte</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Selecciona el tipo de informe, el período y filtros opcionales. Puedes ver una vista previa o guardarlo directamente en el historial.
@@ -285,23 +281,23 @@ function ReportsGeneratorSection({ data, onRefresh }: { data: ReportsIndexRespon
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-muted-foreground">Períodos rápidos:</span>
-            <button type="button" onClick={() => applyPreset('last-month')} className={marketUi.button}>Último mes cerrado</button>
-            <button type="button" onClick={() => applyPreset('last-week')} className={marketUi.button}>Última semana (lun–dom)</button>
-            <button type="button" onClick={() => applyPreset('last-3-months')} className={marketUi.button}>Últimos 3 meses cerrados</button>
+            <button type="button" onClick={() => applyPreset('last-month')} className={workspaceUi.button}>Último mes cerrado</button>
+            <button type="button" onClick={() => applyPreset('last-week')} className={workspaceUi.button}>Última semana (lun–dom)</button>
+            <button type="button" onClick={() => applyPreset('last-3-months')} className={workspaceUi.button}>Últimos 3 meses cerrados</button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="grid gap-1 text-xs">
               <span className="font-medium text-muted-foreground">Desde</span>
-              <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setCadence('CUSTOM') }} className={marketUi.input} />
+              <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setCadence('CUSTOM') }} className={workspaceUi.input} />
             </label>
             <label className="grid gap-1 text-xs">
               <span className="font-medium text-muted-foreground">Hasta</span>
-              <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setCadence('CUSTOM') }} className={marketUi.input} />
+              <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setCadence('CUSTOM') }} className={workspaceUi.input} />
             </label>
             <label className="grid gap-1 text-xs">
               <span className="font-medium text-muted-foreground">Cultivo (opcional)</span>
-              <select value={cropId} onChange={(e) => setCropId(e.target.value)} className={marketUi.input}>
+              <select value={cropId} onChange={(e) => setCropId(e.target.value)} className={workspaceUi.input}>
                 <option value="">Todos los cultivos</option>
                 {data.catalogs.crops.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}{c.active ? '' : ' (inactivo)'}</option>
@@ -310,7 +306,7 @@ function ReportsGeneratorSection({ data, onRefresh }: { data: ReportsIndexRespon
             </label>
             <label className="grid gap-1 text-xs">
               <span className="font-medium text-muted-foreground">Unidad de medida (opcional)</span>
-              <select value={unitId} onChange={(e) => setUnitId(e.target.value)} className={marketUi.input}>
+              <select value={unitId} onChange={(e) => setUnitId(e.target.value)} className={workspaceUi.input}>
                 <option value="">Todas (desagregadas por unidad)</option>
                 {data.catalogs.units.map((u) => (
                   <option key={u.id} value={u.id}>{u.name}</option>
@@ -320,15 +316,15 @@ function ReportsGeneratorSection({ data, onRefresh }: { data: ReportsIndexRespon
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" disabled={Boolean(busy || downloading)} onClick={() => void downloadReport('pdf')} className={marketUi.primary}>
+            <button type="button" disabled={Boolean(busy || downloading)} onClick={() => void downloadReport('pdf')} className={workspaceUi.primary}>
               <FileText className="size-4" aria-hidden />
               {downloading === 'pdf' ? 'Preparando PDF…' : 'Descargar PDF'}
             </button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => generate(false)} className={marketUi.button}>
+            <button type="button" disabled={Boolean(busy)} onClick={() => generate(false)} className={workspaceUi.button}>
               <Eye className="size-4" />
               {busy === 'preview' ? 'Calculando…' : 'Vista previa'}
             </button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => generate(true)} className={marketUi.button}>
+            <button type="button" disabled={Boolean(busy)} onClick={() => generate(true)} className={workspaceUi.button}>
               <Save className="size-4" />
               {busy === 'save' ? 'Generando y guardando…' : 'Generar y guardar en historial'}
             </button>
@@ -449,25 +445,25 @@ function ReportsHistorySection({
 
   return (
     <div className="grid gap-5">
-      <section className={`${marketUi.panel} p-4`}>
+      <section className={`${workspaceUi.panel} p-4`}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <input
             type="search"
             value={q}
             onChange={(e) => { setQ(e.target.value); setPage(1) }}
             placeholder="Buscar por título o período…"
-            className={`${marketUi.input} lg:col-span-2`}
+            className={`${workspaceUi.input} lg:col-span-2`}
           />
-          <select value={type} onChange={(e) => { setType(e.target.value); setPage(1) }} className={marketUi.input}>
+          <select value={type} onChange={(e) => { setType(e.target.value); setPage(1) }} className={workspaceUi.input}>
             <option value="">Todos los tipos</option>
             {reportTypeOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
-          <select value={trigger} onChange={(e) => { setTrigger(e.target.value); setPage(1) }} className={marketUi.input}>
+          <select value={trigger} onChange={(e) => { setTrigger(e.target.value); setPage(1) }} className={workspaceUi.input}>
             <option value="">Automáticos y manuales</option>
             <option value="AUTOMATIC">Solo automáticos</option>
             <option value="MANUAL">Solo manuales</option>
           </select>
-          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} className={marketUi.input}>
+          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} className={workspaceUi.input}>
             <option value="">Todos los estados</option>
             <option value="READY">Listos</option>
             <option value="FAILED">Con error</option>
@@ -475,11 +471,11 @@ function ReportsHistorySection({
         </div>
       </section>
 
-      {error && <MarketError message={error.message} retry={() => mutate()} />}
-      {feedback && <MarketError message={feedback} />}
+      {error && <WorkspaceError message={error.message} retry={() => mutate()} />}
+      {feedback && <WorkspaceError message={feedback} />}
 
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <h3 className="text-base font-semibold">Reportes almacenados</h3>
           <span className="text-xs text-muted-foreground">{data ? `${data.total} reporte(s)` : 'Cargando…'}</span>
         </div>
@@ -495,7 +491,7 @@ function ReportsHistorySection({
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className={marketUi.tableHead}>
+                    <tr className={workspaceUi.tableHead}>
                       <th className="px-3 py-2">Reporte</th>
                       <th className="px-3 py-2">Período</th>
                       <th className="px-3 py-2">Origen</th>
@@ -506,7 +502,7 @@ function ReportsHistorySection({
                   </thead>
                   <tbody>
                     {data.rows.map((row) => (
-                      <tr key={row.id} className={marketUi.row}>
+                      <tr key={row.id} className={workspaceUi.row}>
                         <td className="px-3 py-2">
                           <p className="font-medium">{row.title}</p>
                           {(row.filtersJson?.cropName || row.filtersJson?.unitName) && (
@@ -579,7 +575,7 @@ function ReportsHistorySection({
                   </tbody>
                 </table>
               </div>
-              <MarketPagination page={data.page} hasNext={data.hasNext} selectPage={setPage} />
+              <WorkspacePagination page={data.page} hasNext={data.hasNext} selectPage={setPage} />
             </div>
           )}
         </div>
@@ -589,7 +585,7 @@ function ReportsHistorySection({
         <div className="grid gap-3">
           <div className="flex items-center justify-between">
             <h4 className="text-base font-semibold">Detalle del reporte guardado</h4>
-            <button type="button" onClick={() => setSelected(null)} className={marketUi.button}>
+            <button type="button" onClick={() => setSelected(null)} className={workspaceUi.button}>
               Cerrar vista
             </button>
           </div>
@@ -647,13 +643,13 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
 
   return (
     <div className="grid gap-6">
-      <section className={`${marketUi.panel} flex flex-wrap items-center justify-between gap-3 p-4`}>
+      <section className={`${workspaceUi.panel} flex flex-wrap items-center justify-between gap-3 p-4`}>
         <div>
           <h3 className="text-sm font-semibold">Programación de reportes</h3>
           <p className="mt-1 text-xs text-muted-foreground">Horario diario en Vercel 00:15 (Ecuador). Los reportes generados aparecen en Historial.</p>
         </div>
         {isAdmin && (
-          <Link href="/administracion?seccion=configuracion" className={marketUi.button}>
+          <Link href="/administracion?seccion=configuracion" className={workspaceUi.button}>
             <Shield className="size-4" aria-hidden /> Configurar periodicidad
           </Link>
         )}
@@ -672,17 +668,17 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
       )}
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <article className={`${marketUi.panel} p-4`}>
+        <article className={`${workspaceUi.panel} p-4`}>
           <p className="text-xs text-muted-foreground">Reportes semanales (lun–dom)</p>
           <p className="mt-1 text-lg font-semibold">{automation.config.autoWeeklyEnabled ? 'Activos' : 'Pausados'}</p>
           <p className="mt-1 text-xs text-muted-foreground">Recuperación: últimas {automation.config.maxBackfillWeeks} semanas cerradas</p>
         </article>
-        <article className={`${marketUi.panel} p-4`}>
+        <article className={`${workspaceUi.panel} p-4`}>
           <p className="text-xs text-muted-foreground">Reportes mensuales consolidados</p>
           <p className="mt-1 text-lg font-semibold">{automation.config.autoMonthlyEnabled ? 'Activos' : 'Pausados'}</p>
           <p className="mt-1 text-xs text-muted-foreground">Recuperación: últimos {automation.config.maxBackfillMonths} meses cerrados</p>
         </article>
-        <article className={`${marketUi.panel} p-4`}>
+        <article className={`${workspaceUi.panel} p-4`}>
           <p className="text-xs text-muted-foreground">Períodos cerrados pendientes</p>
           <p className="mt-1 text-lg font-semibold tabular-nums">{automation.pendingCount}</p>
           <p className="mt-1 text-xs text-muted-foreground">Zona horaria: {automation.config.timezone} · {automation.existingReady} al día</p>
@@ -690,8 +686,8 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
       </div>
 
       {/* Recuperación de períodos pendientes y ejecución controlada */}
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <div>
             <h3 className="text-base font-semibold">Períodos pendientes de generación automática</h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -703,7 +699,7 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
               type="button"
               disabled={busy}
               onClick={() => runAutomation({}, 'Recuperación de períodos pendientes')}
-              className={marketUi.primary}
+              className={workspaceUi.primary}
             >
               <Play className="size-4" />
               {busy ? 'Ejecutando…' : 'Generar períodos pendientes ahora'}
@@ -717,7 +713,7 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className={marketUi.tableHead}>
+                  <tr className={workspaceUi.tableHead}>
                     <th className="px-3 py-2">Periodicidad</th>
                     <th className="px-3 py-2">Período</th>
                     <th className="px-3 py-2">Rango</th>
@@ -726,7 +722,7 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
                 </thead>
                 <tbody>
                   {automation.pendingPeriods.map((p) => (
-                    <tr key={p.dedupeKey} className={marketUi.row}>
+                    <tr key={p.dedupeKey} className={workspaceUi.row}>
                       <td className="px-3 py-2 font-medium">{p.cadence === 'MONTHLY' ? 'Mensual consolidado' : 'Semanal operativo'}</td>
                       <td className="px-3 py-2">{p.label}</td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{p.from} a {p.to}</td>
@@ -753,13 +749,13 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
                     aria-label="Mes cerrado"
                     value={targetMonth}
                     onChange={(e) => setTargetMonth(e.target.value)}
-                    className={`${marketUi.input} flex-1`}
+                    className={`${workspaceUi.input} flex-1`}
                   />
                   <button
                     type="button"
                     disabled={busy || !targetMonth}
                     onClick={() => runAutomation({ targetMonth }, `Cierre mensual (${targetMonth})`)}
-                    className={marketUi.button}
+                    className={workspaceUi.button}
                   >
                     Ejecutar mes
                   </button>
@@ -775,13 +771,13 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
                     aria-label="Fecha de una semana cerrada"
                     value={targetWeekDay}
                     onChange={(e) => setTargetWeekDay(e.target.value)}
-                    className={`${marketUi.input} flex-1`}
+                    className={`${workspaceUi.input} flex-1`}
                   />
                   <button
                     type="button"
                     disabled={busy || !targetWeekDay}
                     onClick={() => runAutomation({ targetWeekDay }, `Cierre semanal (${targetWeekDay})`)}
-                    className={marketUi.button}
+                    className={workspaceUi.button}
                   >
                     Ejecutar semana
                   </button>
@@ -793,8 +789,8 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
       </section>
 
       {/* Historial de ejecuciones de automatización */}
-      <section className={marketUi.panel}>
-        <div className={`${marketUi.header} flex flex-wrap items-center justify-between gap-2`}>
+      <section className={workspaceUi.panel}>
+        <div className={`${workspaceUi.header} flex flex-wrap items-center justify-between gap-2`}>
           <h3 className="text-base font-semibold">Historial de ejecuciones automáticas</h3>
         </div>
         <div className="overflow-x-auto p-4">
@@ -803,7 +799,7 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
           ) : (
             <table className="w-full text-sm">
               <thead>
-                <tr className={marketUi.tableHead}>
+                <tr className={workspaceUi.tableHead}>
                   <th className="px-3 py-2">Inicio</th>
                   <th className="px-3 py-2">Origen</th>
                   <th className="px-3 py-2">Estado</th>
@@ -815,7 +811,7 @@ function ReportsAutomationSection({ data, onRefresh }: { data: ReportsIndexRespo
               </thead>
               <tbody>
                 {automation.recentRuns.map((r) => (
-                  <tr key={r.id} className={marketUi.row}>
+                  <tr key={r.id} className={workspaceUi.row}>
                     <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{dtFmt.format(new Date(r.startedAt))}</td>
                     <td className="px-3 py-2 font-mono text-xs">{r.source}</td>
                     <td className="px-3 py-2 font-semibold">{runStatuses[r.status] ?? r.status}</td>
@@ -858,16 +854,17 @@ const sections = [
   },
 ] as const
 
-export function ReportsWorkspace() {
+export function ReportsWorkspace({ account }: { account: AccountProfile }) {
   const { data, error, isLoading, mutate } = useSWR<ReportsIndexResponse>('/api/reports?page=1&pageSize=10', productionFetch)
 
   return (
     <AgroWorkspace
+      account={account}
       title="Reportes"
       path="/reportes"
       sections={sections}
       renderSection={(active) => {
-        if (error) return <MarketError message={error.message} retry={() => mutate()} />
+        if (error) return <WorkspaceError message={error.message} retry={() => mutate()} />
         if (isLoading || !data) {
           return (
             <BrandLoader

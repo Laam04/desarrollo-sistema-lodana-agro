@@ -8,7 +8,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requireProfile(['production', 'reception', 'admin'])
+    await requireProfile(['production', 'admin'])
     const { id } = await context.params
     if (!id) {
       return NextResponse.json({ error: 'Imagen del informe no encontrada.' }, { status: 404 })

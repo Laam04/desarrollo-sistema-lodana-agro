@@ -3,17 +3,12 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 export const profileCookie = process.env.NODE_ENV === 'production' ? '__Host-lodana-profile' : 'lodana-profile'
 export const sessionSeconds = 8 * 60 * 60
 
-export const profilePins = {
-  production: 'LODANA_PIN_PRODUCTION',
-  reception: 'LODANA_PIN_RECEPTION',
-  queries: 'LODANA_PIN_QUERIES',
-  admin: 'LODANA_PIN_ADMIN',
-} as const
+export const profiles = ['production', 'queries', 'admin'] as const
 
-export type Profile = keyof typeof profilePins
+export type Profile = (typeof profiles)[number]
 
 export function isProfile(value: unknown): value is Profile {
-  return typeof value === 'string' && Object.hasOwn(profilePins, value)
+  return profiles.some((profile) => profile === value)
 }
 
 export const sessionOptions = {
@@ -30,8 +25,7 @@ function sessionKeys(): string[] {
   if (current && current.length >= 32) keys.push(current)
   const previous = process.env.LODANA_SESSION_SECRET_PREVIOUS
   if (previous && previous.length >= 32) keys.push(previous)
-  if (keys.length) return keys
-  if (process.env.NODE_ENV === 'production') return []
+  if (keys.length || process.env.NODE_ENV === 'production') return keys
   const runtime = globalThis as typeof globalThis & { lodanaLocalSessionKey?: string }
   return [runtime.lodanaLocalSessionKey ??= randomBytes(32).toString('hex')]
 }
@@ -49,8 +43,10 @@ export type SessionPayload = {
 }
 
 export function createSession(profile: Profile): { token: string; jti: string; expiresAt: Date } | null {
-  const key = sessionKeys()[0]
-  if (!key) return null
+  const key = process.env.NODE_ENV === 'production'
+    ? process.env.LODANA_SESSION_SECRET
+    : sessionKeys()[0]
+  if (!key || key.length < 32) return null
   const expiresSec = Math.floor(Date.now() / 1000) + sessionSeconds
   const jti = randomBytes(16).toString('hex')
   const payload = `${profile}.${expiresSec}.${jti}`
@@ -63,15 +59,15 @@ export function createSession(profile: Profile): { token: string; jti: string; e
 }
 
 export function parseSession(token?: string): SessionPayload | null {
+  if (!token || token.length > 110) return null
   const keys = sessionKeys()
-  if (!keys.length || !token) return null
   const [profile, expires, jti, signature, ...rest] = token.split('.')
   if (
     rest.length ||
     !isProfile(profile) ||
-    !/^\d{10,}$/.test(expires ?? '') ||
+    !/^\d{10}$/.test(expires ?? '') ||
     !/^[0-9a-f]{32}$/.test(jti ?? '') ||
-    !signature
+    !/^[A-Za-z0-9_-]{43}$/.test(signature ?? '')
   ) {
     return null
   }

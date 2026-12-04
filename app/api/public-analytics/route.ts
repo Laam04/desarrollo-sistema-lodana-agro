@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { clientIpKey, ProductionError, productionError } from '@/lib/production-api'
-import { marketDay } from '@/lib/market-data'
+import { ecuadorToday } from '@/lib/report-periods'
 import { shiftMonth, type AnalyticsReport } from '@/lib/analytics-model'
 import { productionAnalytics, readAnalyticsPeriod } from '@/lib/production-analytics'
 
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const latestMonth = shiftMonth(marketDay().slice(0, 7), -1)
+    const latestMonth = shiftMonth(ecuadorToday().slice(0, 7), -1)
     const period = readAnalyticsPeriod(request, latestMonth)
     const cacheKey = `${period.from}:${period.to}:${latestMonth}`
     const now = Date.now()

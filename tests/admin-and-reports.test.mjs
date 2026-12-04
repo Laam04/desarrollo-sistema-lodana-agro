@@ -12,21 +12,21 @@ import {
 } from '../lib/report-periods.ts'
 import { buildDeterministicInsights, safePercentChange } from '../lib/report-insights.ts'
 import { buildReportCsv, buildReportPdf } from '../lib/pdf-builder.ts'
-import { hashPin, isValidPin, verifyPinHash } from '../lib/pin-crypto.ts'
+import { hashAccountPin, isLegacyAdminPin, verifyAccountPin } from '../lib/pin-crypto.ts'
 
-test('hashPin y verifyPinHash protegen credenciales con scrypt y salt único', () => {
-  assert.equal(isValidPin('123'), false)
-  assert.equal(isValidPin('123\n'), false)
-  assert.equal(isValidPin('482910'), false)
-  assert.equal(isValidPin('4829'), true)
+test('hashAccountPin y verifyAccountPin protegen credenciales con scrypt y salt único', async () => {
+  assert.equal(isLegacyAdminPin('123'), false)
+  assert.equal(isLegacyAdminPin('123\n'), false)
+  assert.equal(isLegacyAdminPin('482910'), false)
+  assert.equal(isLegacyAdminPin('4829'), true)
 
-  const h1 = hashPin('482910')
-  const h2 = hashPin('482910')
+  const h1 = await hashAccountPin('482910')
+  const h2 = await hashAccountPin('482910')
   assert.notEqual(h1, h2)
   assert.match(h1, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/)
-  assert.equal(verifyPinHash('482910', h1), true)
-  assert.equal(verifyPinHash('999999', h1), false)
-  assert.equal(verifyPinHash('482910', 'invalid-hash'), false)
+  assert.equal(await verifyAccountPin('482910', h1), true)
+  assert.equal(await verifyAccountPin('999999', h1), false)
+  assert.equal(await verifyAccountPin('482910', 'invalid-hash'), false)
 })
 
 test('periodos cerrados en America/Guayaquil respetan lunes-domingo y meses calendario', () => {
@@ -100,7 +100,6 @@ test('safePercentChange nunca divide entre cero y observaciones respetan reglas 
     comparable: true,
     productionByUnit: [],
     costs: { totalUsd: 0, directUsd: 0, generalUsd: 0, recordCount: 0 },
-    market: { totalSalesUsd: 0, salesCount: 0, cancelledCount: 0, grossProfitUsd: null, missingCostCount: 0, byUnit: [] },
   })
   assert.ok(empty.observations.some((o) => o.includes('No se registraron cosechas')))
   assert.ok(empty.limitations.some((l) => l.includes('no constituye una evaluación causal')))
@@ -134,22 +133,10 @@ test('safePercentChange nunca divide entre cero y observaciones respetan reglas 
         previousHarvested: 0,
       },
     ],
-    market: {
-      totalSalesUsd: 650,
-      salesCount: 10,
-      cancelledCount: 1,
-      grossProfitUsd: 180,
-      missingCostCount: 2,
-      previousTotalSalesUsd: 625,
-      byUnit: [{ unit: 'kilogramos', quantity: 200, totalUsd: 650 }],
-    },
   })
   assert.ok(multiUnit.limitations.some((l) => l.includes('unidades incompatibles')))
-  assert.ok(multiUnit.limitations.some((l) => l.includes('no equivale a utilidad neta')))
-  assert.ok(multiUnit.limitations.some((l) => l.includes('2 ventas del período no cuentan con precio')))
   assert.ok(multiUnit.observations.some((o) => o.includes('no permite atribuir causas')))
-  assert.match(multiUnit.observations[0], /^4% más en ventas/)
-  assert.match(multiUnit.observations[1], /^20% menos de mermas/)
+  assert.match(multiUnit.observations[0], /^20% menos de mermas/)
 })
 
 test('exportación PDF multipágina y CSV protegen fórmulas e incluyen identificación institucional', () => {

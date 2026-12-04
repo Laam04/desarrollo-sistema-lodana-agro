@@ -22,7 +22,6 @@ import {
   type RawDeliveryRow,
   type RawHarvestRow,
   type RawLossRow,
-  type RawMarketRotationRow,
 } from '@/lib/farmer-impact-model'
 
 export type AutomaticPeriodOption = {
@@ -64,7 +63,7 @@ export function getFarmerAutomaticPeriods(now = new Date()): {
 async function queryFarmerPeriodRaw(from: string, to: string) {
   const { dateStart, dateEndExclusive, ecStart, ecEndExclusive } = ecuadorDateRangeToUtc(from, to)
 
-  const [harvestRows, lossRows, shipmentItems, receptionItemsInPeriod, costRows, saleRows] =
+  const [harvestRows, lossRows, shipmentItems, receptionItemsInPeriod, costRows] =
     await Promise.all([
       prisma.harvest.findMany({
         where: { deletedAt: null, status: 'ACTIVE', date: { gte: dateStart, lt: dateEndExclusive } },
@@ -125,7 +124,7 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
             },
             select: {
               receivedQuantity: true,
-              reception: { select: { receivedAt: true, closesWithDifferences: true } },
+              reception: { select: { receivedAt: true } },
             },
           },
         },
@@ -158,52 +157,6 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
           allocations: {
             where: { deletedAt: null },
             include: { crop: { select: { name: true } } },
-          },
-        },
-      }),
-      prisma.marketSale.findMany({
-        where: {
-          cancelledAt: null,
-          date: { gte: dateStart, lt: dateEndExclusive },
-          receptionItem: {
-            deletedAt: null,
-            reception: {
-              deletedAt: null,
-              shipment: { deletedAt: null, status: { not: 'CANCELLED' } },
-            },
-            shipmentItem: { deletedAt: null },
-          },
-        },
-        include: {
-          receptionItem: {
-            select: {
-              receivedQuantity: true,
-              saleUnitId: true,
-              saleQuantity: true,
-              convertedFromQty: true,
-              parentItem: {
-                select: {
-                  receivedQuantity: true,
-                  saleUnitId: true,
-                  saleQuantity: true,
-                  convertedFromQty: true,
-                  parentItem: {
-                    select: {
-                      receivedQuantity: true,
-                      saleUnitId: true,
-                      saleQuantity: true,
-                      convertedFromQty: true,
-                    },
-                  },
-                },
-              },
-              shipmentItem: {
-                select: {
-                  crop: { select: { name: true } },
-                  unit: { select: { name: true } },
-                },
-              },
-            },
           },
         },
       }),
@@ -243,18 +196,11 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
     const receivedInPeriod = si.receptionItems
       .filter((r) => r.reception.receivedAt >= ecStart && r.reception.receivedAt < ecEndExclusive)
       .reduce((sum, r) => sum + r.receivedQuantity.toNumber(), 0)
-    const closedWithDiff =
-      si.shipment.status === 'RECEIVED_WITH_DIFFERENCES' ||
-      si.receptionItems.some((r) => r.reception.closesWithDifferences)
-    const pendingReception =
-      si.shipment.status === 'IN_TRANSIT' || si.shipment.status === 'PARTIALLY_RECEIVED'
     return {
       crop: si.crop.name,
       unit: si.unit.name,
       shippedQty: si.quantity.toNumber(),
       receivedQty: receivedInPeriod,
-      closedWithDiff,
-      pendingReception,
       farmUnitPrice: si.estimatedUnitPrice ? si.estimatedUnitPrice.toNumber() : null,
     }
   })
@@ -268,53 +214,9 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
       unit: ri.shipmentItem.unit.name,
       shippedQty: 0,
       receivedQty: ri.receivedQuantity.toNumber(),
-      closedWithDiff: false,
-      pendingReception: false,
       farmUnitPrice: ri.shipmentItem.estimatedUnitPrice
         ? ri.shipmentItem.estimatedUnitPrice.toNumber()
         : null,
-    })
-  }
-
-  // Señal de rotación en Agro Market convertida siempre a la unidad original en que entregó el agricultor
-  const marketRotations: RawMarketRotationRow[] = []
-  for (const s of saleRows) {
-    const ri = s.receptionItem
-    const baseUnit = ri.shipmentItem.unit.name
-    let farmUnitQty = s.quantity.toNumber()
-    let validConversion = true
-
-    // Soporta conversión al recibir (receivedQuantity -> saleQuantity) y conversiones encadenadas (parentItem)
-    type DecLike = { toNumber(): number }
-    type ConvNode = {
-      receivedQuantity: DecLike
-      saleUnitId: string | null
-      saleQuantity: DecLike | null
-      convertedFromQty: DecLike | null
-      parentItem?: ConvNode | null
-    }
-    let node: ConvNode | null | undefined = ri
-    let depth = 0
-    while (node && node.saleUnitId && depth < 5) {
-      const saleQty = node.saleQuantity ? node.saleQuantity.toNumber() : 0
-      const fromQty = node.convertedFromQty
-        ? node.convertedFromQty.toNumber()
-        : node.receivedQuantity.toNumber()
-      if (saleQty > 0 && fromQty > 0) {
-        farmUnitQty = farmUnitQty * (fromQty / saleQty)
-      } else {
-        validConversion = false
-        break
-      }
-      node = node.parentItem
-      depth += 1
-    }
-    if (!validConversion) continue
-    farmUnitQty = round2(farmUnitQty)
-    marketRotations.push({
-      crop: ri.shipmentItem.crop.name,
-      unit: baseUnit,
-      soldQty: farmUnitQty,
     })
   }
 
@@ -362,7 +264,7 @@ async function queryFarmerPeriodRaw(from: string, to: string) {
     })),
   }
 
-  return { harvests, losses, deliveries, marketRotations, costs }
+  return { harvests, losses, deliveries, costs }
 }
 
 export async function buildFarmerImpactReport(params: {
@@ -476,7 +378,7 @@ export function buildFarmerReportPdf(report: FarmerImpactReportPayload): Buffer 
   pdf.addInstitutionalHeader({
     organization: inst.organizationName,
     university: inst.universityName,
-    scope: `${inst.farmName} (ventas a ${inst.marketName})`,
+    scope: `${inst.farmName} (entregas históricas a ${inst.marketName})`,
     title,
     periodLabel: `${report.period.label} (${report.period.from} al ${report.period.to})`,
     generatedAt: generatedLabel,
@@ -523,11 +425,6 @@ export function buildFarmerReportPdf(report: FarmerImpactReportPayload): Buffer 
             ? usdFmt.format(report.economics.estimatedFieldLossUsd)
             : 'Sin precio de ref.',
         note: 'Dinero estimado dejado de vender por mermas',
-      },
-      {
-        metric: 'Diferencias en entregas a Agro Market',
-        amount: usdFmt.format(report.economics.deliveryDifferenceUsd),
-        note: `En tránsito pendiente: ${usdFmt.format(report.economics.inTransitValueUsd)}`,
       },
     ],
   })
@@ -603,7 +500,7 @@ export function buildFarmerReportPdf(report: FarmerImpactReportPayload): Buffer 
 function csvCell(value: string | number | null): string {
   if (value === null) return ''
   let text = String(value)
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+  if (typeof value === 'string' && /^[\s\uFEFF]*[=+\-@|]|^[\t\r\n]/.test(text)) text = `'${text}`
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
@@ -618,7 +515,6 @@ export function buildFarmerReportCsv(report: FarmerImpactReportPayload): string 
     ['Gastos totales de finca', report.economics.farmCostsUsd].map(csvCell).join(','),
     ['Balance estimado de finca', report.economics.estimatedBalanceUsd].map(csvCell).join(','),
     ['Impacto estimado por pérdidas en campo', report.economics.estimatedFieldLossUsd ?? ''].map(csvCell).join(','),
-    ['Diferencias en entregas a Agro Market', report.economics.deliveryDifferenceUsd].map(csvCell).join(','),
     '',
     ['CULTIVO', 'UNIDAD', 'COSECHADO', 'ÚTIL', 'PÉRDIDAS', 'RECIBIDO AGRO MARKET', 'VALOR FINCA (USD)', 'GASTO DIRECTO (USD)', 'MOTIVO PRINCIPAL'].map(csvCell).join(','),
     ...report.crops.map((c) =>

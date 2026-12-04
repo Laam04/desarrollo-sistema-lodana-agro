@@ -18,6 +18,8 @@ export const shipmentInclude = {
   },
   receptions: { where: { deletedAt: null }, include: { items: { where: { deletedAt: null } } } },
   reports: {
+    where: { kind: 'DISPATCH' },
+    take: 1,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: {
       id: true,
@@ -75,14 +77,10 @@ export function serializeShipment<
     pdfUrl: `/api/shipment-reports/${r.id}/export`,
   }))
   const dispatchReport = reports.find((r) => r.kind === 'DISPATCH') ?? null
-  const discrepancyReports = reports.filter((r) => r.kind === 'DISCREPANCY')
-  const unreadDiscrepancyCount = discrepancyReports.filter((r) => !r.acknowledgedAt).length
   return {
     ...row,
     reports,
     dispatchReport,
-    discrepancyReports,
-    unreadDiscrepancyCount,
     hasNoteImage,
     noteImageUrl: hasNoteImage ? `/api/shipments/${row.id}/photo?v=${row.updatedAt.getTime()}` : null,
   }

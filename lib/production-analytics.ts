@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { ProductionError } from '@/lib/production-api'
-import { marketDay } from '@/lib/market-data'
+import { ecuadorToday } from '@/lib/report-periods'
 import {
   buildForecast, describeSeasonality, historyMonths, monthDistance, monthsBetween, shiftMonth,
   type AnalyticsFinancials, type AnalyticsReport, type AnalyticsSeries, type MonthRange, type MonthlyPoint,
@@ -14,7 +14,7 @@ type Movement = {
   month: string
   crop: string
   unit: string
-  metric: 'harvested' | 'losses' | 'shipped' | 'received' | 'sold'
+  metric: 'harvested' | 'losses' | 'shipped' | 'received'
   quantity: Prisma.Decimal
   count: number
   useful: Prisma.Decimal | null
@@ -144,17 +144,6 @@ async function loadMovements(
         AND s."deletedAt" IS NULL AND s.status <> 'CANCELLED'
         AND ${inWindows(Prisma.sql`r."receivedAt"`, receptionDates)} AND r."receivedAt" <= ${receiptCutoff}
       GROUP BY 1, 2, 3
-      UNION ALL
-      SELECT to_char(v.date, 'YYYY-MM'), i."cropId", COALESCE(ri."saleUnitId", i."unitId"), 'sold', SUM(v.quantity), COUNT(*)::int,
-        NULL, NULL, NULL, NULL, NULL, NULL, NULL
-      FROM "MarketSale" v JOIN "ReceptionItem" ri ON ri.id = v."receptionItemId"
-      JOIN "Reception" r ON r.id = ri."receptionId"
-      JOIN "ShipmentItem" i ON i.id = ri."shipmentItemId" AND i."shipmentId" = r."shipmentId"
-      JOIN "Shipment" s ON s.id = r."shipmentId"
-      WHERE v."cancelledAt" IS NULL AND r."deletedAt" IS NULL AND ri."deletedAt" IS NULL AND i."deletedAt" IS NULL
-        AND s."deletedAt" IS NULL AND s.status <> 'CANCELLED'
-        AND ${inWindows(Prisma.sql`v.date`, dates)} AND v.date < ${dayEnd} AND r."receivedAt" <= ${receiptCutoff}
-      GROUP BY 1, 2, 3
     )
     SELECT m.month, c.name AS crop, u.name AS unit, m.metric, SUM(m.quantity) AS quantity,
       SUM(m.count)::int AS count, SUM(m.useful) AS useful, SUM(m.related)::int AS related,
@@ -197,7 +186,7 @@ async function loadFinancials(
   const periodWindows = boundaries([period])
   const periodReceiptWindows = boundaries([period], true)
 
-  const [costMonths, deliveredMonths, saleMonths, topCategories, cropDelivered, cropSales, cropDirectCosts] =
+  const [costMonths, deliveredMonths, topCategories, cropDelivered, cropDirectCosts] =
     await Promise.all([
       tx.$queryRaw<MonthlyMoneyRow[]>`
         SELECT to_char(c.date, 'YYYY-MM') AS month, SUM(c."amountUsd") AS amount
@@ -216,18 +205,6 @@ async function loadFinancials(
         WHERE r."deletedAt" IS NULL AND ri."deletedAt" IS NULL AND ri."parentItemId" IS NULL
           AND i."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s.status <> 'CANCELLED'
           AND ${inWindows(Prisma.sql`r."receivedAt"`, combinedReceiptWindows)} AND r."receivedAt" <= ${receiptCutoff}
-        GROUP BY 1
-      `,
-      tx.$queryRaw<MonthlyMoneyRow[]>`
-        SELECT to_char(v.date, 'YYYY-MM') AS month, SUM(v.total) AS amount
-        FROM "MarketSale" v
-        JOIN "ReceptionItem" ri ON ri.id = v."receptionItemId"
-        JOIN "Reception" r ON r.id = ri."receptionId"
-        JOIN "ShipmentItem" i ON i.id = ri."shipmentItemId" AND i."shipmentId" = r."shipmentId"
-        JOIN "Shipment" s ON s.id = r."shipmentId"
-        WHERE v."cancelledAt" IS NULL AND r."deletedAt" IS NULL AND ri."deletedAt" IS NULL
-          AND i."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s.status <> 'CANCELLED'
-          AND ${inWindows(Prisma.sql`v.date`, combinedWindows)} AND v.date < ${dayEnd} AND r."receivedAt" <= ${receiptCutoff}
         GROUP BY 1
       `,
       tx.$queryRaw<CategoryMoneyRow[]>`
@@ -254,19 +231,6 @@ async function loadFinancials(
         GROUP BY cr.name
       `,
       tx.$queryRaw<CropMoneyRow[]>`
-        SELECT cr.name AS crop, SUM(v.total) AS amount
-        FROM "MarketSale" v
-        JOIN "ReceptionItem" ri ON ri.id = v."receptionItemId"
-        JOIN "Reception" r ON r.id = ri."receptionId"
-        JOIN "ShipmentItem" i ON i.id = ri."shipmentItemId" AND i."shipmentId" = r."shipmentId"
-        JOIN "Shipment" s ON s.id = r."shipmentId"
-        JOIN "Crop" cr ON cr.id = i."cropId"
-        WHERE v."cancelledAt" IS NULL AND r."deletedAt" IS NULL AND ri."deletedAt" IS NULL
-          AND i."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s.status <> 'CANCELLED'
-          AND ${inWindows(Prisma.sql`v.date`, periodWindows)} AND v.date < ${dayEnd} AND r."receivedAt" <= ${receiptCutoff}
-        GROUP BY cr.name
-      `,
-      tx.$queryRaw<CropMoneyRow[]>`
         SELECT cr.name AS crop,
           SUM(
             CASE
@@ -286,7 +250,6 @@ async function loadFinancials(
 
   const costByMonth = new Map(costMonths.map((row) => [row.month, row.amount.toNumber()]))
   const deliveredByMonth = new Map(deliveredMonths.map((row) => [row.month, row.amount.toNumber()]))
-  const saleByMonth = new Map(saleMonths.map((row) => [row.month, row.amount.toNumber()]))
 
   const sumRange = (map: Map<string, number>, range: MonthRange) => {
     let total = 0
@@ -297,32 +260,19 @@ async function loadFinancials(
   }
 
   const cropMap = new Map<
-    string,
-    { crop: string; deliveredUsd: number; salesUsd: number; directCostsUsd: number }
+    string, { crop: string; deliveredUsd: number; directCostsUsd: number }
   >()
   for (const row of cropDelivered) {
     cropMap.set(row.crop, {
       crop: row.crop,
       deliveredUsd: row.amount.toNumber(),
-      salesUsd: 0,
       directCostsUsd: 0,
     })
-  }
-  for (const row of cropSales) {
-    const existing = cropMap.get(row.crop) ?? {
-      crop: row.crop,
-      deliveredUsd: 0,
-      salesUsd: 0,
-      directCostsUsd: 0,
-    }
-    existing.salesUsd = row.amount.toNumber()
-    cropMap.set(row.crop, existing)
   }
   for (const row of cropDirectCosts) {
     const existing = cropMap.get(row.crop) ?? {
       crop: row.crop,
       deliveredUsd: 0,
-      salesUsd: 0,
       directCostsUsd: 0,
     }
     existing.directCostsUsd = row.amount.toNumber()
@@ -334,15 +284,12 @@ async function loadFinancials(
     previousCostsUsd: sumRange(costByMonth, previous),
     deliveredUsd: sumRange(deliveredByMonth, period),
     previousDeliveredUsd: sumRange(deliveredByMonth, previous),
-    salesUsd: sumRange(saleByMonth, period),
-    previousSalesUsd: sumRange(saleByMonth, previous),
     topCategories: topCategories.map((row) => ({ name: row.name, amountUsd: row.amount.toNumber() })),
     byCrop: [...cropMap.values()].sort((a, b) => a.crop.localeCompare(b.crop, 'es-EC')),
     monthly: monthsBetween(period.from, period.to).map((month) => ({
       month,
       costsUsd: costByMonth.get(month) ?? 0,
       deliveredUsd: deliveredByMonth.get(month) ?? 0,
-      salesUsd: saleByMonth.get(month) ?? 0,
     })),
   }
 }
@@ -380,7 +327,7 @@ function addMovement(
 }
 
 export async function productionAnalytics(request: Request, publicView: boolean, now = new Date()): Promise<AnalyticsReport> {
-  const today = marketDay(now)
+  const today = ecuadorToday(now)
   const dayEnd = new Date(new Date(today + 'T00:00:00Z').getTime() + 86_400_000)
   const currentMonth = today.slice(0, 7)
   const lastClosed = shiftMonth(currentMonth, -1)

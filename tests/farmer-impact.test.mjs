@@ -9,7 +9,7 @@ test('surfaceToHectares convierte ha y m2 correctamente', () => {
   assert.equal(surfaceToHectares(null, 'ha'), null)
 })
 
-test('computeFarmerImpactModel calcula ventas a Agro Market a precio de finca, impacto de pérdidas, rendimiento por ha y Antes vs Ahora', () => {
+test('computeFarmerImpactModel calcula entregas históricas a precio de finca, impacto de pérdidas, rendimiento por ha y Antes vs Ahora', () => {
   const report = computeFarmerImpactModel({
     period: {
       from: '2026-10-01',
@@ -58,12 +58,9 @@ test('computeFarmerImpactModel calcula ventas a Agro Market a precio de finca, i
         unit: 'racimos',
         shippedQty: 80,
         receivedQty: 75,
-        closedWithDiff: true,
-        pendingReception: false,
         farmUnitPrice: 6,
       },
     ],
-    marketRotations: [{ crop: 'Banano', unit: 'racimos', soldQty: 65 }],
     costs: {
       totalUsd: 300,
       directUsd: 200,
@@ -86,86 +83,15 @@ test('computeFarmerImpactModel calcula ventas a Agro Market a precio de finca, i
   // Pérdidas en campo = 12 * $6 = $72
   assert.equal(report.economics.estimatedFieldLossUsd, 72)
   // Diferencia en entrega = (80 - 75) * $6 = $30
-  assert.equal(report.economics.deliveryDifferenceUsd, 30)
   // Rendimiento por hectárea = 88 útiles / 4 ha = 22 racimos/ha
   assert.equal(report.zoneYields.length, 1)
   assert.equal(report.zoneYields[0].yieldPerHa, 22)
-  // Señal de demanda en Agro Market = 65 / 75 = 86.7%
-  assert.equal(report.crops[0].marketRotationPct, 86.7)
   // Antes vs Ahora y recomendaciones generadas
   assert.ok(report.beforeAfter.length >= 4)
   assert.ok(report.recommendations.some((r) => r.title.includes('Plaga o enfermedad')))
-  assert.ok(report.recommendations.some((r) => r.title.includes('diferencias')))
+  assert.ok(report.recommendations.every((entry) => !/diferencias en entregas|entregas pendientes/i.test(entry.title)))
   assert.ok(report.whatsappText.includes('Entregado a Agro Market:'))
   assert.ok(report.whatsappText.includes('450'))
-})
-
-test('computeFarmerImpactModel ignora rotaciones de tienda sin cosecha ni entrega del agricultor (sin filas fantasma)', () => {
-  const report = computeFarmerImpactModel({
-    period: {
-      from: '2026-10-01',
-      to: '2026-10-31',
-      label: 'Octubre de 2026',
-      previousFrom: null,
-      previousTo: null,
-      previousLabel: null,
-      comparable: false,
-    },
-    cadence: 'MONTHLY',
-    automatic: true,
-    institution: {
-      organizationName: 'Lodana Agro',
-      universityName: 'ULEAM',
-      farmName: 'Finca Experimental Lodana',
-      marketName: 'Agro Market',
-      location: 'Lodana, Manabí',
-    },
-    generatedAt: '2026-11-01T05:15:00.000Z',
-    harvests: [
-      {
-        crop: 'Plátano',
-        unit: 'racimos',
-        zone: 'Zona A',
-        areaId: 'area-a',
-        surfaceHa: 2,
-        quantity: 40,
-        useful: 40,
-        estimatedUnitPrice: 5,
-      },
-    ],
-    losses: [],
-    deliveries: [
-      {
-        crop: 'Plátano',
-        unit: 'racimos',
-        shippedQty: 40,
-        receivedQty: 40,
-        closedWithDiff: false,
-        pendingReception: false,
-        farmUnitPrice: 5,
-      },
-    ],
-    marketRotations: [
-      { crop: 'Plátano', unit: 'racimos', soldQty: 20 },
-      { crop: 'Plátano', unit: 'libras', soldQty: 150 },
-      { crop: 'Tomate', unit: 'kg', soldQty: 30 },
-    ],
-    costs: {
-      totalUsd: 100,
-      directUsd: 100,
-      generalUsd: 0,
-      recordCount: 1,
-      byCategory: [{ category: 'Insumos', amountUsd: 100, count: 1 }],
-      directByCrop: [{ crop: 'Plátano', amountUsd: 100 }],
-    },
-    previous: null,
-  })
-
-  assert.equal(report.crops.length, 1)
-  assert.equal(report.units.length, 1)
-  assert.equal(report.crops[0].crop, 'Plátano')
-  assert.equal(report.crops[0].unit, 'racimos')
-  assert.equal(report.crops[0].marketRotationPct, 50)
 })
 
 test('computeFarmerImpactModel evita duplicar gasto directo en cultivos con múltiples unidades y maneja recepciones de envíos anteriores', () => {
@@ -219,12 +145,9 @@ test('computeFarmerImpactModel evita duplicar gasto directo en cultivos con múl
         unit: 'racimos',
         shippedQty: 0,
         receivedQty: 15,
-        closedWithDiff: false,
-        pendingReception: false,
         farmUnitPrice: 4,
       },
     ],
-    marketRotations: [],
     costs: {
       totalUsd: 180,
       directUsd: 180,
@@ -244,7 +167,6 @@ test('computeFarmerImpactModel evita duplicar gasto directo en cultivos con múl
 
   // Recepción de envío anterior suma $60 sin inflar enviados ni diferencias de entrega
   assert.equal(report.economics.deliveredToMarketUsd, 60)
-  assert.equal(report.economics.deliveryDifferenceUsd, 0)
   const racimosRow = report.crops.find((c) => c.unit === 'racimos')
   assert.equal(racimosRow?.shipped, 0)
   assert.equal(racimosRow?.received, 15)

@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, readBody, requireSession } from '@/lib/production-api'
 import { runScheduledReports } from '@/lib/report-automation'
 import { isValidMonthKey } from '@/lib/report-periods'
-import { isValidIsoDay } from '@/lib/market-data'
+import { isValidIsoDay } from '@/lib/report-periods'
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } as const
 
 export async function POST(request: Request) {
   try {
-    const actor = await requireProfile(['admin'])
+    const { actor } = await requireSession(['admin'])
     const body = await readBody(request, 16 * 1024)
 
     const targetMonth = typeof body.targetMonth === 'string' && body.targetMonth.trim()

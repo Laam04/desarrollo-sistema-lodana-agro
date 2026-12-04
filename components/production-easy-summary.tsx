@@ -15,7 +15,6 @@ import {
   ChevronRight,
   DollarSign,
   PackageCheck,
-  ShoppingBasket,
   SlidersHorizontal,
   Sprout,
   TrendingDown,
@@ -37,7 +36,7 @@ import {
 import { productionFetch, today } from '@/lib/production-client'
 
 type PeriodPreset = 'this_month' | 'last_month' | 'last_3' | 'this_year' | 'last_12' | 'custom'
-type ChartTab = 'harvested' | 'losses' | 'shipped' | 'sold'
+type ChartTab = 'harvested' | 'losses' | 'shipped'
 
 type AvailabilityItem = {
   cropId: string
@@ -65,7 +64,6 @@ type CropCardData = {
   topReason: { name: string; quantity: number } | null
   shipped: number
   received: number
-  sold: number
   availableToday: number
   deliveredUsd: number
   directCostsUsd: number
@@ -198,18 +196,6 @@ const chartTabs: {
       mutedTop: '#4c94b8',
       mutedBottom: '#1e5273',
       accent: '#38bdf8',
-    },
-  },
-  {
-    id: 'sold',
-    label: 'Ventas',
-    activeClass: 'border-emerald-700 bg-emerald-700 text-white',
-    colors: {
-      top: '#34d399',
-      bottom: '#047857',
-      mutedTop: '#469e7d',
-      mutedBottom: '#1c5c46',
-      accent: '#34d399',
     },
   },
 ]
@@ -960,12 +946,11 @@ export function ProductionEasySummary() {
       const deducted = series ? sumMetric(series, 'deducted', report.period) : 0
       const shipped = series ? sumMetric(series, 'shipped', report.period) : 0
       const received = series ? sumMetric(series, 'received', report.period) : 0
-      const sold = series ? sumMetric(series, 'sold', report.period) : 0
       const availableToday = avail?.available ?? 0
       const money = financialsByCrop.get(crop)
 
       const hasAnyActivity =
-        harvested > 0 || losses > 0 || shipped > 0 || received > 0 || sold > 0 || availableToday > 0
+        harvested > 0 || losses > 0 || shipped > 0 || received > 0 || availableToday > 0
       if (!hasAnyActivity) continue
 
       const lossBase = deducted > 0 ? deducted : losses
@@ -999,7 +984,6 @@ export function ProductionEasySummary() {
         topReason,
         shipped,
         received,
-        sold,
         availableToday,
         deliveredUsd: money?.deliveredUsd ?? 0,
         directCostsUsd: money?.directCostsUsd ?? 0,
@@ -1658,14 +1642,14 @@ export function ProductionEasySummary() {
                       El camino de tu cosecha: {selectedCrop.crop}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                      Desde lo que cosechaste hasta lo que se vendió en Agro Market ({selectedCrop.unit})
+                      De la cosecha al despacho ({selectedCrop.unit})
                     </p>
                   </div>
                 </div>
               </div>
 
               {/* 4 pasos conectados */}
-              <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] md:items-stretch">
+              <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr] md:items-stretch">
                 {/* Paso 1: Cosechaste */}
                 <div className="flex flex-col justify-between rounded-2xl border border-[#dce8de] bg-[#f7fbf7] p-4 dark:border-[#2d3b32] dark:bg-[#141d18]">
                   <div className="flex items-center justify-between gap-2">
@@ -1749,46 +1733,13 @@ export function ProductionEasySummary() {
                     {formatQty(selectedCrop.shipped, selectedCrop.unit)}
                   </p>
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    Recibido en tienda: <strong>{formatQty(selectedCrop.received, selectedCrop.unit)}</strong>
+                    Recepción histórica: <strong>{formatQty(selectedCrop.received, selectedCrop.unit)}</strong>
                     <span className="mt-1 block font-semibold text-[#2c6048] dark:text-[#a8d5b3]">
                       Aún en finca hoy: {formatQty(selectedCrop.availableToday, selectedCrop.unit)}
                     </span>
                   </p>
                 </div>
 
-                <div className="hidden items-center justify-center text-muted-foreground md:flex" aria-hidden>
-                  <ArrowRight className="size-5" />
-                </div>
-
-                {/* Paso 4: Demanda en Agro Market y valor entregado */}
-                <div className="flex flex-col justify-between rounded-2xl border border-[#dce8de] bg-[#f7fbf7] p-4 dark:border-[#2d3b32] dark:bg-[#141d18]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
-                      4. Demanda en tienda
-                    </span>
-                    <ShoppingBasket className="size-4 text-emerald-700 dark:text-emerald-300" aria-hidden />
-                  </div>
-                  <p className="mt-2 text-2xl font-bold tabular-nums text-foreground">
-                    {formatQty(selectedCrop.sold, selectedCrop.unit)}
-                  </p>
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    {selectedCrop.deliveredUsd > 0 ? (
-                      <>
-                        Entregado a precio de finca:{' '}
-                        <strong className="text-foreground">{formatMoney(selectedCrop.deliveredUsd)}</strong>
-                      </>
-                    ) : selectedCrop.sold > 0 ? (
-                      'Rotación registrada en Agro Market'
-                    ) : (
-                      'Sin entregas valorizadas en este período'
-                    )}
-                    {selectedCrop.directCostsUsd > 0 && (
-                      <span className="mt-1 block">
-                        Gasto directo asignado: {formatMoney(selectedCrop.directCostsUsd)}
-                      </span>
-                    )}
-                  </p>
-                </div>
               </div>
 
               {/* Gráfica simple de barras por mes */}
@@ -1850,10 +1801,10 @@ export function ProductionEasySummary() {
                 </span>
                 <div>
                   <h3 id="money-heading" className="text-lg font-bold">
-                    Gastos y entregas a Agro Market
+                    Gastos y valor de entregas
                   </h3>
                   <p className="text-sm text-muted-foreground">
-                    Dinero gastado en la finca frente al valor recibido por Agro Market a precio de finca.
+                    Gastos de Lodana y valor histórico de las entregas confirmadas a precio de finca.
                   </p>
                 </div>
               </div>
@@ -1933,7 +1884,7 @@ export function ProductionEasySummary() {
               <PackageCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
               <span>
                 El valor entregado refleja lo recibido por Agro Market multiplicado por el precio
-                estimado de finca (no incluye el margen minorista que Agro Market cobra al público).
+                estimado de finca.
                 La cosecha aún en finca todavía no cuenta como entrega.
               </span>
             </p>

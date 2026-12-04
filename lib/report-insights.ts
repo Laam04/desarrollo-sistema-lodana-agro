@@ -46,33 +46,6 @@ export type CostSummaryForInsights = {
   topCategory?: { name: string; amountUsd: number } | null
 }
 
-export type ShipmentUnitSummary = {
-  unit: string
-  shipped: number
-  received: number
-  difference: number
-}
-
-export type ShipmentCountsForInsights = {
-  total: number
-  pending: number
-  partial: number
-  received: number
-  withDifferences: number
-  cancelled: number
-}
-
-export type MarketSummaryForInsights = {
-  totalSalesUsd: number
-  salesCount: number
-  cancelledCount: number
-  grossProfitUsd: number | null
-  missingCostCount: number
-  previousTotalSalesUsd?: number | null
-  byUnit: { unit: string; quantity: number; totalUsd: number }[]
-  topProduct?: { label: string; totalUsd: number } | null
-}
-
 export type SeasonalityInsightInput = {
   crop: string
   unit: string
@@ -101,9 +74,7 @@ export function buildDeterministicInsights(input: {
   productionByUnit?: UnitMetricSummary[]
   cropBreakdown?: CropUnitBreakdown[]
   costs?: CostSummaryForInsights
-  shipmentsByUnit?: ShipmentUnitSummary[]
-  shipmentCounts?: ShipmentCountsForInsights
-  market?: MarketSummaryForInsights
+  shipmentCounts?: { total: number; withReceipt: number; cancelled: number }
   analyticsSeries?: SeasonalityInsightInput[]
   hasMultipleUnits?: boolean
 }): DeterministicInsights {
@@ -112,12 +83,6 @@ export function buildDeterministicInsights(input: {
 
   const units = input.productionByUnit ?? []
   if (input.comparable) {
-    const salesChange = safePercentChange(input.market?.totalSalesUsd ?? null, input.market?.previousTotalSalesUsd ?? null)
-    if (salesChange !== null) {
-      observations.push(salesChange === 0
-        ? 'El monto vendido en Agro Market se mantuvo frente al período anterior.'
-        : `${numFmt.format(Math.abs(salesChange))}% ${salesChange > 0 ? 'más' : 'menos'} en ventas de Agro Market frente al período anterior.`)
-    }
     for (const unit of units) {
       const lossChange = safePercentChange(unit.losses, unit.previousLosses ?? null)
       if (lossChange !== null && lossChange !== 0) {
@@ -222,56 +187,13 @@ export function buildDeterministicInsights(input: {
   }
 
   if (input.shipmentCounts) {
-    const sc = input.shipmentCounts
-    if (sc.total === 0) {
-      observations.push(`No se registraron despachos hacia Agro Market en ${input.periodLabel}.`)
+    const { total, withReceipt, cancelled } = input.shipmentCounts
+    if (total > 0) {
+      observations.push(`Se registraron ${total} despachos activos de Lodana. ${withReceipt} cuentan con recepción registrada al cierre.`)
     } else {
-      observations.push(
-        `Se registraron ${sc.total} despachos activos hacia Agro Market: ${sc.received} recibidos completos, ${sc.partial} con recepción parcial, ${sc.pending} en tránsito y ${sc.withDifferences} cerrados con diferencias${sc.cancelled > 0 ? ` (además de ${sc.cancelled} cancelados)` : ''}.`,
-      )
-      if (sc.pending > 0 || sc.partial > 0) {
-        observations.push(
-          `Existen ${sc.pending + sc.partial} despachos con saldo pendiente de recepción en Agro Market al corte del reporte.`,
-        )
-      }
+      observations.push(`No se registraron despachos activos de Lodana en ${input.periodLabel}.`)
     }
-  }
-
-  if (input.shipmentsByUnit) {
-    for (const s of input.shipmentsByUnit) {
-      if (s.difference > 0) {
-        observations.push(
-          `En ${s.unit}, se despacharon ${numFmt.format(s.shipped)} ${s.unit} y se recibieron ${numFmt.format(s.received)} ${s.unit}, con una diferencia acumulada de ${numFmt.format(s.difference)} ${s.unit} entre envío y recepción.`,
-        )
-      }
-    }
-  }
-
-  if (input.market) {
-    const m = input.market
-    if (m.salesCount === 0) {
-      observations.push(`No se registraron ventas activas en Agro Market durante ${input.periodLabel}.`)
-    } else {
-      const marginText = m.grossProfitUsd !== null
-        ? ` y una ganancia bruta estimada de ${usdFmt.format(m.grossProfitUsd)}`
-        : ''
-      observations.push(
-        `Agro Market registró ${m.salesCount} ventas activas por un total de ${usdFmt.format(m.totalSalesUsd)}${marginText}${m.cancelledCount > 0 ? ` (${m.cancelledCount} ventas anuladas excluidas del total)` : ''}.`,
-      )
-      if (m.topProduct) {
-        observations.push(
-          `El producto con mayor facturación en Agro Market fue ${m.topProduct.label} (${usdFmt.format(m.topProduct.totalUsd)}).`,
-        )
-      }
-      limitations.push(
-        'La ganancia bruta estimada utiliza el precio de referencia de Producción como costo base y no equivale a utilidad neta ni descuenta gastos operativos de comercialización.',
-      )
-      if (m.missingCostCount > 0) {
-        limitations.push(
-          `${m.missingCostCount} ventas del período no cuentan con precio de referencia de Producción registrado, por lo que quedan excluidas del cálculo de ganancia bruta estimada.`,
-        )
-      }
-    }
+    if (cancelled > 0) observations.push(`Despachos cancelados en el reporte: ${cancelled}.`)
   }
 
   if (input.analyticsSeries) {

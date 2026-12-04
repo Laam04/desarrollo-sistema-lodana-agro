@@ -9,11 +9,9 @@ function deny(message: string, status: number) {
 }
 
 const routeAcl: readonly { prefix: string; roles: readonly Profile[] }[] = [
-  { prefix: '/api/receptions', roles: ['reception', 'admin'] },
-  { prefix: '/api/shipment-reports', roles: ['production', 'reception', 'admin'] },
-  { prefix: '/api/market-sales', roles: ['reception', 'admin'] },
-  { prefix: '/api/market-inventory', roles: ['reception', 'admin'] },
-  { prefix: '/agro-market', roles: ['reception', 'admin'] },
+  { prefix: '/api/shipment-reports', roles: ['production', 'admin'] },
+  { prefix: '/api/account', roles: ['production', 'queries', 'admin'] },
+  { prefix: '/api/integrations/agro-market/harvests', roles: ['production', 'admin'] },
   { prefix: '/administracion', roles: ['admin'] },
   { prefix: '/api/admin', roles: ['admin'] },
   { prefix: '/reportes', roles: ['queries', 'admin'] },
@@ -25,7 +23,7 @@ const routeAcl: readonly { prefix: string; roles: readonly Profile[] }[] = [
   { prefix: '/api/losses', roles: ['production', 'admin'] },
   { prefix: '/api/production-areas', roles: ['production', 'admin'] },
   { prefix: '/api/zones', roles: ['production', 'admin'] },
-  { prefix: '/api/units', roles: ['production', 'reception', 'admin'] },
+  { prefix: '/api/units', roles: ['production', 'admin'] },
   { prefix: '/api/costs', roles: ['production', 'admin'] },
   { prefix: '/api/cost-categories', roles: ['production', 'admin'] },
   { prefix: '/api/shipments', roles: ['production', 'admin'] },
@@ -34,23 +32,12 @@ const routeAcl: readonly { prefix: string; roles: readonly Profile[] }[] = [
 ]
 
 function allowedOrigins(request: NextRequest): Set<string> {
-  const origins = new Set<string>([request.nextUrl.origin])
   const configured = process.env.APP_ORIGIN?.trim()
-  if (configured) {
-    try {
-      origins.add(new URL(configured).origin)
-    } catch {
-      // Ignora APP_ORIGIN mal formado
-    }
+  try {
+    return new Set([configured ? new URL(configured).origin : request.nextUrl.origin])
+  } catch {
+    return new Set()
   }
-  const host = request.headers.get('host')
-  if (host) {
-    origins.add(`https://${host}`)
-    if (process.env.NODE_ENV !== 'production') {
-      origins.add(`http://${host}`)
-    }
-  }
-  return origins
 }
 
 export function proxy(request: NextRequest) {
@@ -84,7 +71,7 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname === '/api/profile-login' || pathname === '/api/profile-logout') {
+  if (pathname === '/api/profile-login' || pathname === '/api/profile-logout' || pathname === '/api/profile-register') {
     const response = NextResponse.next()
     response.headers.set('Cache-Control', 'no-store')
     return response
@@ -110,7 +97,6 @@ export const config = {
   matcher: [
     '/api/:path*',
     '/lodana/:path*',
-    '/agro-market/:path*',
     '/administracion/:path*',
     '/consultas/:path*',
     '/reportes/:path*',

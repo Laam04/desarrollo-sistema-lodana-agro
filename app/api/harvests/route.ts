@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma, runSerializable } from '@/lib/prisma'
-import { ProductionError, productionError, readBody, requireProfile } from '@/lib/production-api'
-import { historyQuery } from '@/lib/production-history'
+import { ProductionError, productionError, readBody, requireProfile, requireSession } from '@/lib/production-api'
+import { historyQuery, sqlFlexibleMatch } from '@/lib/production-history'
 import { activeHarvest, activeLoss, committedStock, stockAllocation } from '@/lib/production-stock'
 import { cleanName, parseDate, parsePositiveDecimal } from '@/lib/production-validation'
 import { lossDraft, saveLoss } from '@/lib/harvest-loss'
@@ -21,30 +21,35 @@ type Harvest = Prisma.HarvestGetPayload<{ include: typeof harvestInclude }>
 export async function GET(request: Request) {
   try {
     await requireProfile(['production', 'admin'])
-    const { cropId, date, search, normalizedSearch, take, skip, result } = historyQuery(request, 200)
-    const rows = await prisma.harvest.findMany({
-      where: {
-        ...activeHarvest, cropId, date,
-        OR: search ? [
-          { crop: { name: search } },
-          ...(normalizedSearch ? [{ crop: { normalizedName: normalizedSearch } }] : []),
-          { unit: { name: search } },
-          { variety: { name: search } },
-          ...(normalizedSearch ? [{ variety: { normalizedName: normalizedSearch } }] : []),
-          { productionArea: { name: search } },
-          ...(normalizedSearch ? [{ productionArea: { normalizedName: normalizedSearch } }] : []),
-          { notes: search },
-        ] : undefined,
-      },
-      include: harvestInclude,
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      take, skip,
-    })
-    const committed = await committedStock(prisma, rows.map((row) => row.id))
-    const enriched = rows.map((row) => ({
-      ...row,
-      availableQuantity: Prisma.Decimal.max(0, row.quantity.minus(committed.get(row.id) ?? 0)),
-    }))
+    const { cropId, date, searchTokens, take, skip, result } = historyQuery(request, 200)
+    const enriched = await prisma.$transaction(async (tx) => {
+      const orderBy = [{ date: 'desc' }, { id: 'desc' }] satisfies Prisma.HarvestOrderByWithRelationInput[]
+      let rows: Harvest[]
+      if (searchTokens.length) {
+        const matches = await tx.$queryRaw<{ id: string }[]>`
+          SELECT h.id FROM "Harvest" h
+          JOIN "Crop" c ON c.id = h."cropId"
+          JOIN "Unit" u ON u.id = h."unitId"
+          LEFT JOIN "Variety" v ON v.id = h."varietyId"
+          LEFT JOIN "ProductionArea" a ON a.id = h."productionAreaId"
+          WHERE h.status = 'ACTIVE' AND h."deletedAt" IS NULL
+            ${cropId ? Prisma.sql`AND h."cropId" = ${cropId}` : Prisma.empty}
+            ${date?.gte ? Prisma.sql`AND h.date >= ${date.gte}` : Prisma.empty}
+            ${date?.lte ? Prisma.sql`AND h.date <= ${date.lte}` : Prisma.empty}
+            ${sqlFlexibleMatch(Prisma.sql`concat_ws(' ', c.name, u.name, v.name, a.name, h.notes)`, searchTokens)}
+          ORDER BY h.date DESC, h.id DESC
+          LIMIT ${take} OFFSET ${skip ?? 0}
+        `
+        rows = await tx.harvest.findMany({ where: { id: { in: matches.map(({ id }) => id) } }, include: harvestInclude, orderBy })
+      } else {
+        rows = await tx.harvest.findMany({ where: { ...activeHarvest, cropId, date }, include: harvestInclude, orderBy, take, skip })
+      }
+      const committed = await committedStock(tx, rows.map((row) => row.id))
+      return rows.map((row) => ({
+        ...row,
+        availableQuantity: Prisma.Decimal.max(0, row.quantity.minus(committed.get(row.id) ?? 0)),
+      }))
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
     return NextResponse.json(result(enriched))
   } catch (error) {
     return productionError(error, 'No se pudieron consultar las cosechas.')
@@ -58,8 +63,7 @@ async function assertReferences(tx: Prisma.TransactionClient, ids: {
     before.productionAreaId === ids.productionAreaId && before.unitId === ids.unitId) return
 
   if (before && (before.losses.length ||
-      await tx.shipmentAllocation.count({ where: { ...stockAllocation, harvestId: before.id } }) ||
-      await tx.loss.count({ where: { ...activeLoss, harvestId: before.id } }))) {
+    await tx.shipmentAllocation.count({ where: { ...stockAllocation, harvestId: before.id } }))) {
     throw new ProductionError('El cultivo, la variedad, el área y la unidad quedan fijados cuando la cosecha tiene mermas activas o forma parte de un envío vigente.', 409)
   }
 
@@ -78,7 +82,7 @@ async function assertReferences(tx: Prisma.TransactionClient, ids: {
 
 async function save(request: Request, update: boolean) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const body = await readBody(request)
     const date = parseDate(body.date)
     const quantity = parsePositiveDecimal(body.quantity)
@@ -171,7 +175,7 @@ export function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { actor } = await requireSession(['production', 'admin'])
     const { id } = await readBody(request)
     if (typeof id !== 'string' || !id) throw new ProductionError('Indica la cosecha que quieres eliminar.')
     const result = await runSerializable(async (tx) => {

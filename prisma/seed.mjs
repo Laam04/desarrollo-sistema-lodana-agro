@@ -42,7 +42,6 @@ async function resetDatabase() {
     prisma.generatedReport.deleteMany(),
     prisma.reportAutomationRun.deleteMany(),
     prisma.systemSetting.deleteMany(),
-    prisma.profileAccessConfig.deleteMany(),
     prisma.shipmentReport.deleteMany(),
     prisma.marketSale.deleteMany(),
     prisma.marketStockAdjustment.deleteMany(),
@@ -783,7 +782,7 @@ async function main() {
       },
     })
 
-    // --- Últimos 8 meses cerrados: Despachos + Recepciones + Ventas Agro Market ---
+    // --- Últimos 8 meses cerrados: Despachos y confirmaciones históricas ---
     if (offset >= -8) {
       // 3 despachos completos de Banano + Tomate por mes (cumple k >= 3 en consultas públicas)
       for (let s = 0; s < 3; s++) {
@@ -792,7 +791,7 @@ async function main() {
         const shipDay = String(7 + s * 7).padStart(2, '0')
         const bananoQty = 20
         const tomateQty = 14
-        const paymentMethod = s % 2 === 0 ? 'CASH' : 'TRANSFER'
+
 
         const shipment = await prisma.shipment.create({
           data: {
@@ -835,7 +834,7 @@ async function main() {
           customerUnitPrice: si.cropId === banano.id ? dec(9.0) : dec(15.5),
         }))
 
-        const reception = await prisma.reception.create({
+        await prisma.reception.create({
           data: {
             shipmentId: shipment.id,
             receivedAt: ecTimestamp(`${month}-${shipDay}`, 15, 30),
@@ -846,22 +845,6 @@ async function main() {
           include: { items: { include: { shipmentItem: true } } },
         })
 
-        for (const ri of reception.items) {
-          const isBanano = ri.shipmentItem.cropId === banano.id
-          const soldQty = isBanano ? 18 : 13
-          const unitPrice = isBanano ? 9.0 : 15.5
-          await prisma.marketSale.create({
-            data: {
-              receptionItemId: ri.id,
-              date: utcDate(`${month}-${shipDay}`),
-              quantity: dec(soldQty),
-              unitPrice: dec(unitPrice),
-              total: dec(soldQty * unitPrice),
-              payment: paymentMethod,
-              createdBy: 'reception',
-            },
-          })
-        }
       }
 
       // Despachos adicionales de Limón y Pimiento en los últimos 5 meses cerrados
@@ -903,7 +886,7 @@ async function main() {
           include: { items: true },
         })
 
-        const rec = await prisma.reception.create({
+        await prisma.reception.create({
           data: {
             shipmentId: ship.id,
             receivedAt: ecTimestamp(`${month}-${shipDay}`, 16, 0),
@@ -920,25 +903,9 @@ async function main() {
           include: { items: { include: { shipmentItem: true } } },
         })
 
-        for (const ri of rec.items) {
-          const isLimon = ri.shipmentItem.cropId === limon.id
-          const qty = isLimon ? 9 : 40
-          const price = isLimon ? 18.5 : 2.1
-          await prisma.marketSale.create({
-            data: {
-              receptionItemId: ri.id,
-              date: utcDate(`${month}-19`),
-              quantity: dec(qty),
-              unitPrice: dec(price),
-              total: dec(qty * price),
-              payment: isLimon ? 'TRANSFER' : 'CASH',
-              createdBy: 'reception',
-            },
-          })
-        }
       }
 
-      // En el mes cerrado anterior (offset === -1): 1 despacho con diferencias + 1 cancelado + 1 venta anulada
+      // En el mes cerrado anterior (offset === -1): 1 despacho con diferencias y 1 cancelado
       if (offset === -1) {
         const srcTom = tomateHarvests[3]
         const diffShip = await prisma.shipment.create({
@@ -966,7 +933,7 @@ async function main() {
           include: { items: true },
         })
 
-        const diffRec = await prisma.reception.create({
+        await prisma.reception.create({
           data: {
             shipmentId: diffShip.id,
             receivedAt: ecTimestamp(`${month}-24`, 16, 45),
@@ -987,17 +954,6 @@ async function main() {
           include: { items: true },
         })
 
-        await prisma.marketSale.create({
-          data: {
-            receptionItemId: diffRec.items[0].id,
-            date: utcDate(`${month}-25`),
-            quantity: dec(8),
-            unitPrice: dec(15.5),
-            total: dec(124.0),
-            payment: 'CASH',
-            createdBy: 'reception',
-          },
-        })
 
         // Envío cancelado histórico (sin recepciones)
         const srcBan3 = bananoHarvests[3]
@@ -1295,7 +1251,7 @@ async function main() {
     },
   })
 
-  // Despacho 1 del mes (semana cerrada anterior): RECEIVED completo con ventas múltiples + 1 venta anulada
+  // Despacho 1 del mes (semana cerrada anterior): recepción histórica completa
   const weekPrevDay1 = clampMonthDay(7) // ~17 nov (semana cerrada 16-22 nov)
   const weekPrevDay2 = clampMonthDay(5) // ~19 nov
   const weekPrevDay3 = clampMonthDay(3) // ~21 nov
@@ -1361,76 +1317,6 @@ async function main() {
     include: { items: true },
   })
 
-  // Ventas sobre curRec1 (semana pasada + algunas de esta semana, dejando saldo disponible!)
-  await prisma.marketSale.createMany({
-    data: [
-      {
-        receptionItemId: curRec1.items[0].id,
-        date: utcDate(weekPrevDay1),
-        quantity: dec(14),
-        unitPrice: dec(9.5),
-        total: dec(133.0),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec1.items[0].id,
-        date: utcDate(weekPrevDay2),
-        quantity: dec(12),
-        unitPrice: dec(9.5),
-        total: dec(114.0),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-      },
-      // Venta anulada (devuelve saldo al recibo)
-      {
-        receptionItemId: curRec1.items[0].id,
-        date: utcDate(weekPrevDay2),
-        quantity: dec(5),
-        unitPrice: dec(9.5),
-        total: dec(47.5),
-        payment: 'CASH',
-        createdBy: 'reception',
-        cancelledAt: ecTimestamp(weekPrevDay2, 18, 15),
-      },
-      {
-        receptionItemId: curRec1.items[1].id,
-        date: utcDate(weekPrevDay1),
-        quantity: dec(10),
-        unitPrice: dec(16.0),
-        total: dec(160.0),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec1.items[1].id,
-        date: utcDate(weekPrevDay3),
-        quantity: dec(8),
-        unitPrice: dec(16.0),
-        total: dec(128.0),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec1.items[2].id,
-        date: utcDate(weekPrevDay2),
-        quantity: dec(9),
-        unitPrice: dec(19.5),
-        total: dec(175.5),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec1.items[2].id,
-        date: utcDate(dayAgo(1)),
-        quantity: dec(3),
-        unitPrice: dec(19.5),
-        total: dec(58.5),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-    ],
-  })
 
   // Despacho 2 del mes (semana pasada): RECEIVED con Pimiento + Plátano
   const curShip2 = await prisma.shipment.create({
@@ -1468,7 +1354,7 @@ async function main() {
     include: { items: true },
   })
 
-  const curRec2 = await prisma.reception.create({
+  await prisma.reception.create({
     data: {
       shipmentId: curShip2.id,
       receivedAt: ecTimestamp(weekPrevDay2, 16, 10),
@@ -1484,48 +1370,6 @@ async function main() {
     include: { items: true },
   })
 
-  await prisma.marketSale.createMany({
-    data: [
-      {
-        receptionItemId: curRec2.items[0].id,
-        date: utcDate(weekPrevDay3),
-        quantity: dec(35),
-        unitPrice: dec(2.25),
-        total: dec(78.75),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec2.items[0].id,
-        date: utcDate(today),
-        quantity: dec(18),
-        unitPrice: dec(2.25),
-        total: dec(40.5),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: curRec2.items[1].id,
-        date: utcDate(dayAgo(1)),
-        quantity: dec(12),
-        unitPrice: dec(9.0),
-        total: dec(108.0),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-      // Segunda venta anulada reciente
-      {
-        receptionItemId: curRec2.items[0].id,
-        date: utcDate(dayAgo(1)),
-        quantity: dec(10),
-        unitPrice: dec(2.25),
-        total: dec(22.5),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-        cancelledAt: ecTimestamp(dayAgo(1), 19, 0),
-      },
-    ],
-  })
 
   // Despacho 3 del mes: RECEIVED_WITH_DIFFERENCES (Tomate Cherry)
   const diffShipCur = await prisma.shipment.create({
@@ -1553,7 +1397,7 @@ async function main() {
     include: { items: true },
   })
 
-  const diffRecCur = await prisma.reception.create({
+  await prisma.reception.create({
     data: {
       shipmentId: diffShipCur.id,
       receivedAt: ecTimestamp(clampMonthDay(3), 16, 20),
@@ -1574,17 +1418,6 @@ async function main() {
     include: { items: true },
   })
 
-  await prisma.marketSale.create({
-    data: {
-      receptionItemId: diffRecCur.items[0].id,
-      date: utcDate(dayAgo(1)),
-      quantity: dec(9),
-      unitPrice: dec(18.0),
-      total: dec(162.0),
-      payment: 'TRANSFER',
-      createdBy: 'reception',
-    },
-  })
 
   // Despacho 4 del mes: PARTIALLY_RECEIVED (reciente -> listo para completar recepción y seguir vendiendo hoy)
   const partialShip = await prisma.shipment.create({
@@ -1638,28 +1471,6 @@ async function main() {
     include: { items: true },
   })
 
-  await prisma.marketSale.createMany({
-    data: [
-      {
-        receptionItemId: partialRec.items[0].id,
-        date: utcDate(today),
-        quantity: dec(8),
-        unitPrice: dec(9.5),
-        total: dec(76.0),
-        payment: 'CASH',
-        createdBy: 'reception',
-      },
-      {
-        receptionItemId: partialRec.items[1].id,
-        date: utcDate(today),
-        quantity: dec(5),
-        unitPrice: dec(16.0),
-        total: dec(80.0),
-        payment: 'TRANSFER',
-        createdBy: 'reception',
-      },
-    ],
-  })
 
   // Despachos 5 y 6 del mes: IN_TRANSIT (listos para recibir en Agro Market!)
   await prisma.shipment.create({
@@ -1932,14 +1743,6 @@ async function main() {
       createdAt: ecTimestamp(dayAgo(2), 15, 45),
     },
     {
-      entity: 'MarketSale',
-      entityId: curRec2.items[0].id,
-      action: 'CANCEL',
-      actor: 'reception',
-      afterJson: { crop: 'Pimiento', quantity: '10.00', totalUsd: '22.50' },
-      createdAt: ecTimestamp(dayAgo(1), 19, 0),
-    },
-    {
       entity: 'Harvest',
       entityId: curH10.id,
       action: 'CREATE',
@@ -1954,22 +1757,6 @@ async function main() {
       actor: 'production',
       afterJson: { code: 'ENV-2026-PEND-02', itemsCount: 3, status: 'IN_TRANSIT' },
       createdAt: ecTimestamp(today, 14, 15),
-    },
-    {
-      entity: 'MarketSale',
-      entityId: partialRec.items[0].id,
-      action: 'CREATE',
-      actor: 'reception',
-      afterJson: { crop: 'Banano · Orito', quantity: '8.00', totalUsd: '76.00', payment: 'CASH' },
-      createdAt: ecTimestamp(today, 16, 5),
-    },
-    {
-      entity: 'MarketSale',
-      entityId: partialRec.items[1].id,
-      action: 'CREATE',
-      actor: 'reception',
-      afterJson: { crop: 'Tomate · Riñón', quantity: '5.00', totalUsd: '80.00', payment: 'TRANSFER' },
-      createdAt: ecTimestamp(today, 16, 40),
     },
   ]
 

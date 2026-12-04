@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { ProductionError, productionError, requireProfile } from '@/lib/production-api'
+import { ProductionError, productionError, requireProfile, requireSession } from '@/lib/production-api'
 import { retryFailedReport } from '@/lib/report-automation'
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } as const
@@ -33,7 +33,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const actor = await requireProfile(['admin'])
+    const { actor } = await requireSession(['admin'])
     const { id } = await context.params
     const updated = await retryFailedReport(id, actor)
     if (!updated) throw new ProductionError('El reporte solicitado no existe.', 404)

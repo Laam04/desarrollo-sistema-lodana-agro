@@ -1,9 +1,11 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getReportingConfig } from '@/lib/system-config'
-import { buildReportPayload, extractReportSummary, REPORT_TYPE_META, type ReportType } from '@/lib/report-generator'
+import { buildReportPayload, extractReportSummary, isReportType, REPORT_TYPE_META, type ReportType } from '@/lib/report-generator'
 import {
   buildAutomaticDedupeKey,
+  calendarWeek,
+  isValidIsoDay,
   closedMonthsInLookback,
   closedWeeksInLookback,
   ecuadorToday,
@@ -11,7 +13,6 @@ import {
   monthBoundaries,
   formatPeriodLabel,
 } from '@/lib/report-periods'
-import { isValidIsoDay, marketWeek } from '@/lib/market-data'
 import { ProductionError } from '@/lib/production-api'
 
 export type ScheduledPeriodCandidate = {
@@ -130,7 +131,7 @@ export async function runScheduledReports(options: {
       periodKey: options.targetMonth,
     })
   } else if (options.targetWeekDay && isValidIsoDay(options.targetWeekDay)) {
-    const w = marketWeek(options.targetWeekDay)
+    const w = calendarWeek(options.targetWeekDay)
     const key = `${w.from}..${w.to}`
     candidates.push({
       dedupeKey: buildAutomaticDedupeKey('WEEKLY_OPERATIONAL', key),
@@ -362,13 +363,14 @@ export async function runScheduledReports(options: {
 export async function retryFailedReport(reportId: string, actor: string) {
   const existing = await prisma.generatedReport.findUnique({ where: { id: reportId } })
   if (!existing || existing.status !== 'FAILED') return existing
+  if (!isReportType(existing.type)) throw new ProductionError('Este tipo de informe solo está disponible como histórico.', 409)
 
   const filters = (existing.filtersJson as { cropId?: string | null; unitId?: string | null } | null) ?? {}
   const now = new Date()
 
   try {
     const payload = await buildReportPayload({
-      type: existing.type as ReportType,
+      type: existing.type,
       from: existing.periodFrom,
       to: existing.periodTo,
       cadence: existing.cadence as 'WEEKLY' | 'MONTHLY' | 'CUSTOM',

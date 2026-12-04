@@ -224,7 +224,7 @@ export function ProductionFarmerReports() {
                 Reportes e impacto de tu finca
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Productividad, ventas de finca a Agro Market, impacto económico de pérdidas y acciones sugeridas.
+                Productividad, despachos de finca, impacto económico de pérdidas y acciones sugeridas.
               </p>
             </div>
           </div>
@@ -472,7 +472,7 @@ export function ProductionFarmerReports() {
                   Balance económico de la finca
                 </h3>
                 <p className="text-xs text-muted-foreground sm:text-sm">
-                  Lo que entregaste y te recibió Agro Market (a precio de finca) frente a tus gastos.
+                  Entregas históricas confirmadas a precio de finca frente a tus gastos.
                 </p>
               </div>
             </div>
@@ -480,15 +480,13 @@ export function ProductionFarmerReports() {
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
               <div className="rounded-2xl border border-[#dce8de] bg-[#f7fbf7] p-4 dark:border-[#2d3b32] dark:bg-[#141d18]">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Vendido a Agro Market
+                  Valor histórico recibido
                 </p>
                 <p className="mt-1.5 text-2xl font-bold tabular-nums text-[#2c6048] dark:text-[#a8d5b3] sm:text-3xl">
                   {fmtUsd(report.economics.deliveredToMarketUsd)}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {report.economics.inTransitValueUsd > 0
-                    ? `Más ${fmtUsd(report.economics.inTransitValueUsd)} aún en tránsito`
-                    : 'Recibido conforme a precio de finca'}
+                  Recepciones registradas, valoradas a precio de finca.
                 </p>
               </div>
 
@@ -531,7 +529,7 @@ export function ProductionFarmerReports() {
             </div>
           </section>
 
-          {/* 2. Impacto económico de pérdidas y diferencias */}
+          {/* 2. Impacto económico de las mermas */}
           <section className={cardClass} aria-labelledby="farmer-loss-impact-heading">
             <div className="flex items-center gap-2.5">
               <span className="flex size-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
@@ -539,15 +537,15 @@ export function ProductionFarmerReports() {
               </span>
               <div>
                 <h3 id="farmer-loss-impact-heading" className="text-lg font-bold">
-                  Impacto económico de pérdidas y diferencias
+                  Impacto económico de las mermas
                 </h3>
                 <p className="text-xs text-muted-foreground sm:text-sm">
-                  Cuánto dinero dejaste de poder venderle a Agro Market por mermas o diferencias en entrega.
+                  Valor estimado de las mermas registradas.
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="mt-4">
               <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 dark:border-amber-900/60 dark:bg-amber-950/25">
                 <p className="text-xs font-semibold uppercase tracking-wide text-amber-900 dark:text-amber-200">
                   Pérdidas en campo (valor estimado)
@@ -564,19 +562,6 @@ export function ProductionFarmerReports() {
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-[#dce8de] bg-[#f7fbf7] p-4 dark:border-[#2d3b32] dark:bg-[#141d18]">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Diferencias en entregas a Agro Market
-                </p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground sm:text-3xl">
-                  {fmtUsd(report.economics.deliveryDifferenceUsd)}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {report.economics.deliveryDifferenceUsd > 0
-                    ? 'Producto despachado que cerró con menor cantidad recibida.'
-                    : 'Sin diferencias de entrega cerradas en este período.'}
-                </p>
-              </div>
             </div>
 
             {report.topLossCauses.length > 0 && (
@@ -747,7 +732,7 @@ export function ProductionFarmerReports() {
                         </span>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                         <div>
                           <span className="text-muted-foreground">Útil</span>
                           <p className="font-bold tabular-nums text-foreground">
@@ -761,17 +746,9 @@ export function ProductionFarmerReports() {
                           </p>
                         </div>
                         <div>
-                          <span className="text-muted-foreground">Recibido AM</span>
+                          <span className="text-muted-foreground">Recepción histórica</span>
                           <p className="font-bold tabular-nums text-foreground">
                             {numFmt.format(c.received)}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Demanda AM</span>
-                          <p className="font-bold tabular-nums text-[#2c6048] dark:text-[#a8d5b3]">
-                            {c.marketRotationPct !== null
-                              ? `${numFmt.format(c.marketRotationPct)} % rotado`
-                              : '—'}
                           </p>
                         </div>
                       </div>

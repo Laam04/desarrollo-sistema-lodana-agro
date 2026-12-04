@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { productionError, requireProfile } from '@/lib/production-api'
+import { productionError, requireSession } from '@/lib/production-api'
 import { productionTrashTypes } from '@/lib/trash'
 
 export async function GET(request: Request) {
   try {
-    const actor = await requireProfile(['production', 'admin'])
+    const { profile } = await requireSession(['production', 'admin'])
     const params = new URL(request.url).searchParams
     const rawLimit = Number(params.get('limit') ?? 200)
     const take = Number.isSafeInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? rawLimit : 200
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
       where: {
         restoredAt: null,
         purgeAt: { gt: new Date() },
-        ...(actor === 'admin' ? {} : { entityType: { in: [...productionTrashTypes] } }),
+        ...(profile === 'admin' ? {} : { entityType: { in: [...productionTrashTypes] } }),
       },
       orderBy: { deletedAt: 'desc' },
       take,
